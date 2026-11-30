@@ -154,7 +154,7 @@ async function allSets(){
     const l = by.get(r.id);
     if (!l) { by.set(r.id, r); mem.set(r.id, r); return; }   /* 다른 기기에서 올린 것, 또는 지워진 기기 저장소 */
     if (pending.has(l.id) || l.synced === false) return;    /* 아직 올리는 중인 내 수정이 우선 */
-    l.pages = r.pages.map((rp, i) => Object.assign({}, rp, l.pages[i] && l.pages[i].asset === rp.asset && l.pages[i].blob ? { blob:l.pages[i].blob } : {}));
+    l.pages = r.pages.map(rp => { const lp = l.pages.find(x => x.blob && (x.asset === rp.asset || (x.name && x.name === rp.name))); return Object.assign({}, rp, lp ? { blob:lp.blob } : {}); });   /* 같은 사진이면 기기 사본 유지 */
     Object.assign(l, { title:r.title, date:r.date || l.date || '', created:r.created, nq:r.nq, answers:r.answers, synced:true }); mem.set(l.id, l);
   });
   const out = [...by.values()];
@@ -173,12 +173,27 @@ async function delSet(id){
   const c = await cloudReady; if (!c || !s) return;
   try { await c.col.doc(id).delete(); for (const p of s.pages) if (p.asset) await c.assets.delete(p.asset); } catch (e) {}
 }
-async function pageBlob(p){
-  if (p.blob) return p.blob;
-  if (!p.asset) throw new Error('no image');
-  const r = await fetch('/_blob/' + p.asset); if (!r.ok) throw new Error('fetch ' + r.status);
-  p.blob = await r.blob(); if (cur) localPut(cur);   /* 다음엔 기기 사본으로 빠르게 */
-  return p.blob;
+/* 계정 저장소의 사진 주소: 저장소가 알려 주는 주소를 그대로 쓴다 (없으면 /_blob/<id>) */
+let assetUrls = null;
+async function assetUrl(id){
+  const c = await cloudReady;
+  if (c && (!assetUrls || !assetUrls.has(id))) { try { const r = await c.assets.list(); assetUrls = new Map(r.assets.map(a => [a.id, a.url])); } catch (e) { assetUrls = assetUrls || new Map(); } }
+  return (assetUrls && assetUrls.get(id)) || '/_blob/' + id;
+}
+const imgFrom = (src, cors) => new Promise((res, rej) => { const im = new Image(); if (cors) im.crossOrigin = 'anonymous'; im.onload = () => res(im); im.onerror = () => rej(new Error('img')); im.src = src; });
+/* 사진 불러오기: 기기 사본 → 계정 저장소(받아서 사본 저장) → 그림 주소로 직접 */
+async function pageImage(p){
+  if (p.blob) return loadImg(p.blob);
+  if (!p.asset) throw new Error('사진이 저장돼 있지 않아요');
+  const url = await assetUrl(p.asset);
+  try {
+    const r = await fetch(url, { credentials:'include' }); if (!r.ok) throw new Error('HTTP ' + r.status);
+    p.blob = await r.blob(); if (cur) localPut(cur);   /* 다음엔 기기 사본으로 빠르게 */
+    return loadImg(p.blob);
+  } catch (e) {
+    console.warn('사진 받기 실패, 그림 주소로 다시', e && e.message);
+    try { return await imgFrom(url, true); } catch (e2) { return await imgFrom(url, false); }   /* 마지막 경우엔 원본 그대로만 보일 수 있음 */
+  }
 }
 const MIGRATE_BEFORE = 1796040000000;   /* 이 버전을 올린 시각 무렵 */
 const WD = '일월화수목금토';
@@ -186,7 +201,7 @@ const pad2 = n => String(n).padStart(2, '0');
 const isoOf = d => d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate());
 const dateOf = iso => { const [y, m, d] = iso.split('-').map(Number); return new Date(y, m - 1, d); };
 const titleFor = iso => { const d = dateOf(iso); return `${d.getMonth() + 1}/${d.getDate()} (${WD[d.getDay()]}) 매일 문법`; };
-const thumb = p => p.blob ? URL.createObjectURL(p.blob) : (p.asset ? '/_blob/' + p.asset : '');
+const thumb = p => p.blob ? URL.createObjectURL(p.blob) : (p.asset ? ((assetUrls && assetUrls.get(p.asset)) || '/_blob/' + p.asset) : '');
 let prefs = { zoom:100 }; try { Object.assign(prefs, JSON.parse(localStorage.getItem('kelly-prefs') || '{}')); } catch (e) {}
 const savePrefs = () => { try { localStorage.setItem('kelly-prefs', JSON.stringify(prefs)); } catch (e) {} };
 
@@ -292,7 +307,7 @@ function render(img, res){
 const cache = new Map();
 async function pageView(page, key){
   if (cache.has(key)) return cache.get(key);
-  const img = await loadImg(await pageBlob(page));
+  const img = await pageImage(page);
   let v;
   try { const res = analyze(img); v = { img, parts: render(img, res), paper: res.paper.map(x => x / res.s) }; }
   catch (e) { v = { img, parts:[], paper:null }; }
@@ -391,7 +406,12 @@ async function view(keepY){
     <div id="apages" ${revealed ? '' : 'hidden'}>${pagesHTML('a')}</div></div>`;
   app.innerHTML = h;
   for (const p of s.pages.map((p, i) => Object.assign({ i }, p))) {
-    const v = await pageView(p, s.id + ':' + p.i + ':' + (p.name || ''));
+    let v; try { v = await pageView(p, s.id + ':' + p.i + ':' + (p.name || '')); }
+    catch (e) {
+      const bx = document.getElementById('pg-' + p.i); if (!bx || cur !== s) return;
+      bx.innerHTML = `<div class="cover"><p><b>사진을 불러오지 못했어요</b></p><p class="muted small">${esc((e && e.message) || '알 수 없는 오류')} · 인터넷 연결을 확인하고 다시 시도해 주세요.</p><button class="btn small" data-retry>다시 시도</button></div>`;
+      continue;
+    }
     const box = document.getElementById('pg-' + p.i); if (!box || cur !== s) return;
     box.innerHTML = '';
     if (original || !v.parts.length) {
@@ -431,6 +451,7 @@ app.addEventListener('click', async e => {
   if (d.del) { if (armDel !== d.del) { armDel = d.del; return home(); } armDel = null; await delSet(d.del); toast('삭제했어요'); return home(); }
   if (d.home !== undefined) { saveScroll(); armDel = null; return home(); }
   if (d.tab) { if (d.tab !== tab) setTab(d.tab); return; }
+  if (d.retry !== undefined) { assetUrls = null; return view(true); }
   if (d.orig !== undefined) { original = !original; return view(true); }
   if (d.head !== undefined) { showHead = !showHead; return view(true); }
   if (d.edit !== undefined) { editPages = !editPages; return view(true); }
