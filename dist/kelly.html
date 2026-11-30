@@ -15,6 +15,7 @@
 :root[data-theme="dark"]{
   --paper:#171615; --sheet:#22201f; --ink:#efebe8; --muted:#a8a29d; --accent:#ff7b73; --accent-soft:#3b2421; --line:#3a3330; --ok:#4fd39a; --ok-soft:#173327; color-scheme:dark}
 *{box-sizing:border-box}
+[hidden]{display:none!important}
 html,body{background:var(--paper);color:var(--ink)}
 body{font-family:var(--body);font-size:16px;line-height:1.55;
   padding-left:max(12px,env(safe-area-inset-left,0px));padding-right:max(12px,env(safe-area-inset-right,0px));padding-block:0 32px}
@@ -308,15 +309,30 @@ async function addFiles(files){
 }
 async function open(id, fresh){
   sets = await allSets(); cur = sets.find(s => s.id === id) || mem.get(id); if (!cur) return home();
-  tab = 'q'; original = false; editPages = !!fresh && cur.pages.length > 1; await view(); window.scrollTo(0, 0);
+  tab = 'q'; original = false; editPages = !!fresh && cur.pages.length > 1;
+  const pos = scrollPos[cur.id] || {};
+  await view(); window.scrollTo(0, fresh ? 0 : pos.q || 0);   /* 다시 열면 마지막으로 보던 자리 */
 }
-async function view(){
-  const s = cur, pages = s.pages.map((p, i) => Object.assign({ i }, p)).filter(p => p.kind === tab);
-  const nA = s.pages.filter(p => p.kind === 'a').length;
+/* 탭마다 마지막 스크롤 위치 (문제집별로, 다시 열어도 기억) */
+let scrollPos = {}; try { scrollPos = JSON.parse(localStorage.getItem('kelly-scroll') || '{}'); } catch (e) {}
+const saveScroll = () => { if (!cur) return; (scrollPos[cur.id] = scrollPos[cur.id] || {})[tab] = Math.round(scrollY); try { localStorage.setItem('kelly-scroll', JSON.stringify(scrollPos)); } catch (e) {} };
+let scrollT = null; window.addEventListener('scroll', () => { clearTimeout(scrollT); scrollT = setTimeout(saveScroll, 150); }, { passive:true });
+const myAns = s => Object.entries(s.answers || {}).sort((a, b) => a[0] - b[0]).map(([n, o]) => `${n}) (${o})`).join('   ');
+function setTab(t){
+  saveScroll(); tab = t;
+  document.querySelectorAll('[data-tab]').forEach(x => x.setAttribute('aria-pressed', x.dataset.tab === t));
+  document.querySelectorAll('.tabpane').forEach(x => x.hidden = x.dataset.pane !== t);
+  const hc = document.querySelector('[data-head]'); if (hc) hc.style.visibility = t === 'q' ? 'visible' : 'hidden';
+  window.scrollTo(0, (scrollPos[cur.id] || {})[t] || 0);   /* 두 탭은 이미 그려져 있어서 바로 제자리로 */
+}
+/* 문제·해설을 한 번에 그려 두고, 탭은 보이기만 바꾼다 (다시 그리지 않으니 화면이 안 움직인다) */
+async function view(keepY){
+  const s = cur, y0 = keepY ? scrollY : null;
+  const nA = s.pages.filter(p => p.kind === 'a').length, revealed = showA[s.id] || !nA;
   let h = `<div class="bar"><div class="row between"><button class="btn small" data-home>← 목록</button>
       <input class="title" id="title" value="${esc(s.title)}" aria-label="제목"></div>
     <div class="row between"><div class="seg" role="group" aria-label="보기"><button data-tab="q" aria-pressed="${tab === 'q'}">문제</button><button data-tab="a" aria-pressed="${tab === 'a'}">해설</button></div>
-      <div class="row">${tab === 'q' ? `<button class="chip" data-head aria-pressed="${showHead}">맨 위 안내 보기</button>` : ''}<button class="chip" data-orig aria-pressed="${original}">원본 그대로</button><button class="chip" data-edit aria-pressed="${editPages}">사진 순서·종류</button></div></div>
+      <div class="row"><button class="chip" data-head aria-pressed="${showHead}" style="visibility:${tab === 'q' ? 'visible' : 'hidden'}">맨 위 안내 보기</button><button class="chip" data-orig aria-pressed="${original}">원본 그대로</button><button class="chip" data-edit aria-pressed="${editPages}">사진 순서·종류</button></div></div>
     <label class="row small muted" for="zoom">글자 크기 <input type="range" id="zoom" min="100" max="170" step="10" value="${prefs.zoom}" style="flex:1"> <span>${prefs.zoom}%</span></label></div>`;
   if (editPages) {
     h += `<section class="panel"><h2>사진마다 문제/해설 고르기</h2><p class="muted small">올린 순서가 다르면 여기서 바꿔 주세요.</p>
@@ -325,25 +341,24 @@ async function view(){
         <button class="chip" data-up="${i}" ${i ? '' : 'disabled'} aria-label="위로">↑</button></span></div>`).join('')}
       <button class="btn primary" data-edit style="align-self:flex-start">다 됐어요</button></section>`;
   }
-  if (tab === 'q') {
-    h += `<section class="panel"><div class="row between"><h2>내 답 표시</h2>
+  const pagesHTML = kind => { const ps = s.pages.map((p, i) => Object.assign({ i }, p)).filter(p => p.kind === kind);
+    return ps.length ? `<div class="pages">${ps.map(p => `<div class="zoomwrap"><div class="page" id="pg-${p.i}" style="width:${prefs.zoom}%"><p class="tag">불러오는 중…</p></div></div>`).join('')}</div>`
+      : `<p class="panel muted">${kindLabel[kind]} 사진이 없어요. "사진 순서·종류"에서 바꿔 주세요.</p>`; };
+  h += `<div class="tabpane" data-pane="q" ${tab === 'q' ? '' : 'hidden'} style="display:flex;flex-direction:column;gap:12px">
+    <section class="panel"><div class="row between"><h2>내 답 표시</h2>
       <span class="row"><button class="chip" data-nq="-1" aria-label="문항 줄이기">−</button><span class="small">${s.nq}문항</span><button class="chip" data-nq="1" aria-label="문항 늘리기">+</button></span></div>
       <div class="omr">${Array.from({ length:s.nq }, (_, i) => `<div class="q"><span class="n">${i + 1}</span>${['a', 'b', 'c', 'd'].map(o => `<button class="bub" data-ans="${i + 1}|${o}" aria-pressed="${(s.answers || {})[i + 1] === o}" aria-label="${i + 1}번 ${o}">${o}</button>`).join('')}</div>`).join('')}</div>
-      <p class="muted small">문제를 풀며 고른 답을 칠해 두고, 해설 탭에서 맞춰 보세요.</p></section>`;
-  }
-  if (tab === 'a' && !showA[s.id] && nA) {
-    h += `<div class="panel cover"><h2>해설은 가려 두었어요</h2><p class="muted small">문제를 다 풀었으면 펼치세요.</p>
-      ${Object.keys(s.answers || {}).length ? `<p class="small">내 답: ${Object.entries(s.answers).sort((a, b) => a[0] - b[0]).map(([n, o]) => `${n}) (${o})`).join('  ')}</p>` : ''}
-      <button class="btn primary" data-reveal>해설 펼치기</button></div>`;
-    app.innerHTML = h; return;
-  }
-  if (tab === 'a' && Object.keys(s.answers || {}).length) h += `<p class="panel small">내 답: <b>${Object.entries(s.answers).sort((a, b) => a[0] - b[0]).map(([n, o]) => `${n}) (${o})`).join('&nbsp;&nbsp; ')}</b></p>`;
-  if (!pages.length) h += `<p class="panel muted">${kindLabel[tab]} 사진이 없어요. "사진 순서·종류"에서 바꿔 주세요.</p>`;
-  h += `<div class="pages" id="pages">${pages.map(p => `<div class="zoomwrap"><div class="page" id="pg-${p.i}" style="width:${prefs.zoom}%"><p class="tag">불러오는 중…</p></div></div>`).join('')}</div>`;
+      <p class="muted small">문제를 풀며 고른 답을 칠해 두고, 해설 탭에서 맞춰 보세요.</p></section>
+    ${pagesHTML('q')}</div>
+  <div class="tabpane" data-pane="a" ${tab === 'a' ? '' : 'hidden'} style="display:flex;flex-direction:column;gap:12px">
+    <p class="panel small" id="myans" ${Object.keys(s.answers || {}).length ? '' : 'hidden'}>내 답: <b>${myAns(s)}</b></p>
+    <div class="panel cover" id="cover" ${revealed ? 'hidden' : ''}><h2>해설은 가려 두었어요</h2><p class="muted small">문제를 다 풀었으면 펼치세요.</p>
+      <button class="btn primary" data-reveal>해설 펼치기</button></div>
+    <div id="apages" ${revealed ? '' : 'hidden'}>${pagesHTML('a')}</div></div>`;
   app.innerHTML = h;
-  for (const p of pages) {
+  for (const p of s.pages.map((p, i) => Object.assign({ i }, p))) {
     const v = await pageView(p, s.id + ':' + p.i + ':' + (p.name || ''));
-    const box = document.getElementById('pg-' + p.i); if (!box) return;
+    const box = document.getElementById('pg-' + p.i); if (!box || cur !== s) return;
     box.innerHTML = '';
     if (original || !v.parts.length) {
       const c = document.createElement('canvas'); const [x0, y0, x1, y1] = v.paper || [0, 0, v.img.naturalWidth, v.img.naturalHeight];
@@ -351,12 +366,13 @@ async function view(){
       if (!original) box.insertAdjacentHTML('beforeend', '<p class="tag">2단을 찾지 못해 원본 그대로 보여요</p>');
       box.appendChild(c);
     } else {
-      const hideHead = tab === 'q' && !showHead && v.parts.some(pt => !pt.head);   /* 문제는 제목·안내를 빼고 1)번부터 */
+      const hideHead = p.kind === 'q' && !showHead && v.parts.some(pt => !pt.head);   /* 문제는 제목·안내를 빼고 1)번부터 */
       v.parts.filter(pt => !(hideHead && pt.head)).forEach((pt, i) => {
         if (pt.label === '오른쪽 단' && i) box.insertAdjacentHTML('beforeend', '<div class="cut"></div><p class="tag">↓ 오른쪽 단</p>');
         box.appendChild(pt.canvas);
       });
     }
+    if (y0 !== null) window.scrollTo(0, y0);   /* 다시 그리는 동안에도 보던 자리 유지 */
   }
 }
 
@@ -371,16 +387,21 @@ app.addEventListener('click', async e => {
   const b = e.target.closest('button'); if (!b) return; const d = b.dataset;
   if (d.open) { armDel = null; return open(d.open); }
   if (d.del) { if (armDel !== d.del) { armDel = d.del; return home(); } armDel = null; await delSet(d.del); toast('삭제했어요'); return home(); }
-  if (d.home !== undefined) { armDel = null; return home(); }
-  if (d.tab) { tab = d.tab; await view(); return; }
-  if (d.orig !== undefined) { original = !original; return view(); }
-  if (d.head !== undefined) { showHead = !showHead; return view(); }
-  if (d.edit !== undefined) { editPages = !editPages; return view(); }
-  if (d.reveal !== undefined) { showA[cur.id] = true; return view(); }
-  if (d.kind) { const [i, k] = d.kind.split('|'); cur.pages[+i].kind = k; await putSet(cur); return view(); }
-  if (d.up) { const i = +d.up; [cur.pages[i - 1], cur.pages[i]] = [cur.pages[i], cur.pages[i - 1]]; await putSet(cur); return view(); }
-  if (d.nq) { cur.nq = Math.max(1, Math.min(30, cur.nq + +d.nq)); await putSet(cur); return view(); }
-  if (d.ans) { const [n, o] = d.ans.split('|'); cur.answers = cur.answers || {}; if (cur.answers[n] === o) delete cur.answers[n]; else cur.answers[n] = o; await putSet(cur); const y = scrollY; await view(); scrollTo(0, y); }
+  if (d.home !== undefined) { saveScroll(); armDel = null; return home(); }
+  if (d.tab) { if (d.tab !== tab) setTab(d.tab); return; }
+  if (d.orig !== undefined) { original = !original; return view(true); }
+  if (d.head !== undefined) { showHead = !showHead; return view(true); }
+  if (d.edit !== undefined) { editPages = !editPages; return view(true); }
+  if (d.reveal !== undefined) { showA[cur.id] = true; $('#cover').hidden = true; $('#apages').hidden = false; return; }
+  if (d.kind) { const [i, k] = d.kind.split('|'); cur.pages[+i].kind = k; putSet(cur); return view(true); }
+  if (d.up) { const i = +d.up; [cur.pages[i - 1], cur.pages[i]] = [cur.pages[i], cur.pages[i - 1]]; putSet(cur); return view(true); }
+  if (d.nq) { cur.nq = Math.max(1, Math.min(30, cur.nq + +d.nq)); putSet(cur); return view(true); }
+  if (d.ans) {   /* 화면을 다시 그리지 않고 동그라미만 바꾼다 */
+    const [n, o] = d.ans.split('|'); cur.answers = cur.answers || {}; if (cur.answers[n] === o) delete cur.answers[n]; else cur.answers[n] = o;
+    document.querySelectorAll(`[data-ans^="${n}|"]`).forEach(x => x.setAttribute('aria-pressed', x.dataset.ans === n + '|' + cur.answers[n]));
+    const ma = $('#myans'); ma.hidden = !Object.keys(cur.answers).length; ma.querySelector('b').textContent = myAns(cur);
+    putSet(cur);
+  }
 });
 app.addEventListener('dragover', e => { const dz = e.target.closest('#drop'); if (dz) { e.preventDefault(); dz.classList.add('over'); } });
 app.addEventListener('dragleave', e => { const dz = e.target.closest('#drop'); if (dz) dz.classList.remove('over'); });
