@@ -91,16 +91,89 @@ const app = $('#app');
 const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 function toast(m){ const t = $('#toast'); t.textContent = m; t.hidden = false; clearTimeout(toast.h); toast.h = setTimeout(() => t.hidden = true, 2000); }
 
-/* ── 저장: 사진은 이 기기 브라우저(IndexedDB)에만 ── */
+/* ── 저장 ──
+   계정 저장(claude.ai에서 열 때): 사진은 이 앱의 비공개 파일 저장소(assets)에, 목록·제목·내 답은
+   나만 읽을 수 있는 data/users/<내 id>/ 아래(db)에. 아이폰처럼 브라우저 저장소를 지우는 기기에서도 남는다.
+   기기 저장(IndexedDB)은 빠르게 열기 위한 사본이자, 계정 저장을 못 쓸 때의 대신. */
 const mem = new Map(); let dbp = null;
-function db(){
+function idb(){
   if (!dbp) dbp = new Promise((res, rej) => { try { const r = indexedDB.open('kelly-gtelp', 1); r.onupgradeneeded = () => r.result.createObjectStore('sets', { keyPath:'id' }); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); } catch (e) { rej(e); } }).catch(() => null);
   return dbp;
 }
-async function tx(mode, fn){ const d = await db(); if (!d) return fn(null); return new Promise((res, rej) => { const t = d.transaction('sets', mode); const st = t.objectStore('sets'); const out = fn(st); t.oncomplete = () => res(out && out.result !== undefined ? out.result : out); t.onerror = () => rej(t.error); }); }
-async function allSets(){ try { const r = await tx('readonly', st => st ? st.getAll() : [...mem.values()]); return (r || []).sort((a, b) => b.created - a.created); } catch (e) { return [...mem.values()]; } }
-async function putSet(s){ mem.set(s.id, s); try { await tx('readwrite', st => st && st.put(s)); } catch (e) {} }
-async function delSet(id){ mem.delete(id); try { await tx('readwrite', st => st && st.delete(id)); } catch (e) {} }
+async function tx(mode, fn){ const d = await idb(); if (!d) return fn(null); return new Promise((res, rej) => { const t = d.transaction('sets', mode); const st = t.objectStore('sets'); const out = fn(st); t.oncomplete = () => res(out && out.result !== undefined ? out.result : out); t.onerror = () => rej(t.error); }); }
+async function localAll(){ try { const r = await tx('readonly', st => st ? st.getAll() : [...mem.values()]); return r || []; } catch (e) { return [...mem.values()]; } }
+async function localPut(s){ mem.set(s.id, s); try { await tx('readwrite', st => st && st.put(s)); } catch (e) {} }
+async function localDel(id){ mem.delete(id); try { await tx('readwrite', st => st && st.delete(id)); } catch (e) {} }
+
+let cloud = null, cloudState = 'wait';   // wait | on | off
+const cloudReady = (async () => {
+  try {
+    if (!window.claude || typeof window.claude.use !== 'function') return null;
+    const [cdb, assets, user] = await Promise.all([window.claude.use('db'), window.claude.use('assets'), window.claude.use('user')]);
+    if (!cdb || !assets || !user) return null;
+    const uid = await user.id(); if (!uid) return null;
+    cloud = { assets, col: cdb.collection('data/users/' + uid) };
+    return cloud;
+  } catch (e) { return null; }
+})().then(c => { cloudState = c ? 'on' : 'off'; return c; });
+
+const meta = s => ({ title:s.title, created:s.created, nq:s.nq || 5, answers:s.answers || {}, pages:s.pages.map(p => ({ asset:p.asset || null, name:p.name || '', kind:p.kind })) });
+const OK_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'];
+async function uploadable(blob){
+  if (OK_TYPES.includes(blob.type) && blob.size < 19e6) return blob;
+  const img = await loadImg(blob); const c = document.createElement('canvas');   /* HEIC 등은 화질 그대로 JPEG로 바꿔 저장 */
+  c.width = img.naturalWidth; c.height = img.naturalHeight; c.getContext('2d').drawImage(img, 0, 0);
+  return await new Promise(r => c.toBlob(r, 'image/jpeg', 0.95));
+}
+const writing = new Map(), pending = new Set();   /* 같은 문서는 한 번에 하나씩 쓰기 */
+function cloudPut(s){
+  const run = async () => {
+    const c = await cloudReady; if (!c) return false;
+    for (const p of s.pages) if (!p.asset && p.blob) { const r = await c.assets.upload(await uploadable(p.blob)); p.asset = r.id; }
+    await c.col.doc(s.id).set(meta(s));
+    s.synced = true; await localPut(s); return true;
+  };
+  s.synced = false; pending.add(s.id);
+  const prev = writing.get(s.id) || Promise.resolve();
+  const next = prev.catch(() => {}).then(run).catch(e => { console.warn('계정 저장 실패', e && e.code); s.synced = false; return false; })
+    .then(ok => { if (writing.get(s.id) === next) pending.delete(s.id); return ok; });
+  writing.set(s.id, next); return next;
+}
+async function cloudAll(){
+  const c = await cloudReady; if (!c) return null;
+  try {
+    const snap = await Promise.race([c.col.get(), new Promise((_, r) => setTimeout(() => r(new Error('timeout')), 10000))]);
+    return snap.docs.filter(d => d.exists).map(d => Object.assign({ id:d.id, synced:true }, JSON.parse(JSON.stringify(d.data()))));
+  } catch (e) { console.warn('목록 읽기 실패', e && (e.code || e.message)); return null; }
+}
+async function allSets(){
+  const local = await localAll(), remote = await cloudAll(), by = new Map();
+  local.forEach(s => by.set(s.id, mem.get(s.id) || s));   /* 열려 있는 것은 같은 객체를 계속 쓴다 */
+  if (remote) remote.forEach(r => {
+    const l = by.get(r.id);
+    if (!l) { by.set(r.id, r); mem.set(r.id, r); return; }   /* 다른 기기에서 올린 것, 또는 지워진 기기 저장소 */
+    if (pending.has(l.id) || l.synced === false) return;    /* 아직 올리는 중인 내 수정이 우선 */
+    l.pages = r.pages.map((rp, i) => Object.assign({}, rp, l.pages[i] && l.pages[i].asset === rp.asset && l.pages[i].blob ? { blob:l.pages[i].blob } : {}));
+    Object.assign(l, { title:r.title, created:r.created, nq:r.nq, answers:r.answers, synced:true }); mem.set(l.id, l);
+  });
+  const out = [...by.values()].sort((a, b) => b.created - a.created);
+  if (remote) out.filter(s => !s.synced && !pending.has(s.id)).forEach(s => cloudPut(s).then(ok => { if (ok && !cur) home(); }));   /* 예전에 기기에만 저장된 것 올리기 */
+  return out;
+}
+async function putSet(s){ await localPut(s); return cloudPut(s); }
+async function delSet(id){
+  const s = (await allSets()).find(x => x.id === id); await localDel(id);
+  const c = await cloudReady; if (!c || !s) return;
+  try { await c.col.doc(id).delete(); for (const p of s.pages) if (p.asset) await c.assets.delete(p.asset); } catch (e) {}
+}
+async function pageBlob(p){
+  if (p.blob) return p.blob;
+  if (!p.asset) throw new Error('no image');
+  const r = await fetch('/_blob/' + p.asset); if (!r.ok) throw new Error('fetch ' + r.status);
+  p.blob = await r.blob(); if (cur) localPut(cur);   /* 다음엔 기기 사본으로 빠르게 */
+  return p.blob;
+}
+const thumb = p => p.blob ? URL.createObjectURL(p.blob) : (p.asset ? '/_blob/' + p.asset : '');
 let prefs = { zoom:100 }; try { Object.assign(prefs, JSON.parse(localStorage.getItem('kelly-prefs') || '{}')); } catch (e) {}
 const savePrefs = () => { try { localStorage.setItem('kelly-prefs', JSON.stringify(prefs)); } catch (e) {} };
 
@@ -195,7 +268,7 @@ function render(img, res){
 const cache = new Map();
 async function pageView(page, key){
   if (cache.has(key)) return cache.get(key);
-  const img = await loadImg(page.blob);
+  const img = await loadImg(await pageBlob(page));
   let v;
   try { const res = analyze(img); v = { img, parts: render(img, res), paper: res.paper.map(x => x / res.s) }; }
   catch (e) { v = { img, parts:[], paper:null }; }
@@ -205,18 +278,21 @@ async function pageView(page, key){
 /* ── 화면 ── */
 let sets = [], cur = null, tab = 'q', original = false, editPages = false, armDel = null, showA = {};
 const kindLabel = { q:'문제', a:'해설' };
+let homeTok = 0;
 async function home(){
-  sets = await allSets(); cur = null;
+  const tok = ++homeTok; cur = null;
+  const list = await allSets(); if (tok !== homeTok || cur) return;   /* 늦게 끝난 옛 요청은 버린다 */
+  sets = list;
   app.innerHTML = `<header class="row between" style="align-items:flex-end"><div><h1>켈리지텔프</h1>
       <p class="muted small">문제·해설 사진을 폰에서 읽기 좋게 다시 배치해요. 개인 공부용 보기 도구이며, 내용은 한 글자도 바꾸지 않아요.</p></div></header>
     <label class="drop" id="drop"><input type="file" id="file" accept="image/*" multiple>
       <b>사진 올리기</b><span class="muted small">문제 사진과 해설 사진을 함께 골라 주세요 (여러 장 가능).<br>2단 편집을 찾아 왼쪽 단 → 오른쪽 단 순서로 이어 붙여요.</span></label>
-    <section class="panel"><div class="row between"><h2>저장한 문제</h2><span class="muted small">${sets.length}개 · 이 기기에만 저장</span></div>
+    <section class="panel"><div class="row between"><h2>저장한 문제</h2><span class="muted small">${sets.length}개 · ${cloudState === 'on' ? '계정에 저장됨' : cloudState === 'wait' ? '저장소 확인 중…' : '이 기기에만 저장'}</span></div>
       ${sets.length ? sets.map(s => `<div class="set"><button class="open" data-open="${s.id}"><b>${esc(s.title)}</b>
         <span class="muted small">문제 ${s.pages.filter(p => p.kind === 'q').length}장 · 해설 ${s.pages.filter(p => p.kind === 'a').length}장${Object.keys(s.answers || {}).length ? ' · 내 답 ' + Object.keys(s.answers).length + '개 표시' : ''}</span></button>
         <button class="btn small" data-del="${s.id}">${armDel === s.id ? '정말 삭제' : '삭제'}</button></div>`).join('')
       : '<p class="muted small">아직 없어요. 위에서 사진을 올리면 날짜별로 쌓여요.</p>'}</section>
-    <p class="muted small">사진은 어디로도 보내지 않고 이 브라우저에만 저장돼요. 원본 자료의 공유 금지 안내를 지켜 개인 공부에만 써 주세요.</p>`;
+    <p class="muted small">${cloudState === 'on' ? '한 번 올린 사진은 내 계정의 이 앱 저장소에 보관돼요. 앱을 닫거나 다른 기기에서 열어도 그대로 있어요. 이 앱 링크를 다른 사람과 공유하지 마세요 (원본 자료의 공유 금지 안내).' : '지금은 이 브라우저에만 저장돼요. claude.ai에서 열면 계정에 보관돼요. 원본 자료의 공유 금지 안내를 지켜 개인 공부에만 써 주세요.'}</p>`;
 }
 async function addFiles(files){
   files = [...files].filter(f => f.type.startsWith('image/'));
@@ -226,7 +302,9 @@ async function addFiles(files){
   const d = new Date(), wd = '일월화수목금토'[d.getDay()];
   const set = { id:'s' + Date.now(), created:Date.now(), title:`${d.getMonth() + 1}/${d.getDate()} (${wd}) 매일 문법`,
     pages: files.map((f, i) => ({ blob:f, name:f.name, kind: files.length === 1 ? 'q' : (i < nq ? 'q' : 'a') })), answers:{}, nq:5 };
-  await putSet(set); open(set.id, true);
+  await localPut(set);
+  cloudPut(set).then(ok => { if (cloudState === 'on') toast(ok ? '사진을 계정에 저장했어요' : '계정 저장에 실패했어요. 다음에 열 때 다시 올려요'); });
+  open(set.id, true);
 }
 async function open(id, fresh){
   sets = await allSets(); cur = sets.find(s => s.id === id) || mem.get(id); if (!cur) return home();
@@ -242,7 +320,7 @@ async function view(){
     <label class="row small muted" for="zoom">글자 크기 <input type="range" id="zoom" min="100" max="170" step="10" value="${prefs.zoom}" style="flex:1"> <span>${prefs.zoom}%</span></label></div>`;
   if (editPages) {
     h += `<section class="panel"><h2>사진마다 문제/해설 고르기</h2><p class="muted small">올린 순서가 다르면 여기서 바꿔 주세요.</p>
-      ${s.pages.map((p, i) => `<div class="pg"><img alt="" src="${URL.createObjectURL(p.blob)}"><span class="small">${i + 1}. ${esc(p.name || '사진')}</span>
+      ${s.pages.map((p, i) => `<div class="pg"><img alt="" src="${thumb(p)}"><span class="small">${i + 1}. ${esc(p.name || '사진')}</span>
         <span class="row"><button class="chip" data-kind="${i}|q" aria-pressed="${p.kind === 'q'}">문제</button><button class="chip" data-kind="${i}|a" aria-pressed="${p.kind === 'a'}">해설</button>
         <button class="chip" data-up="${i}" ${i ? '' : 'disabled'} aria-label="위로">↑</button></span></div>`).join('')}
       <button class="btn primary" data-edit style="align-self:flex-start">다 됐어요</button></section>`;
@@ -307,6 +385,7 @@ app.addEventListener('dragleave', e => { const dz = e.target.closest('#drop'); i
 app.addEventListener('drop', e => { const dz = e.target.closest('#drop'); if (dz) { e.preventDefault(); dz.classList.remove('over'); addFiles(e.dataTransfer.files); } });
 document.addEventListener('paste', e => { if (cur) return; const fs = [...(e.clipboardData || {}).files || []]; if (fs.length) addFiles(fs); });
 home();
+cloudReady.then(() => { if (!cur) home(); });
 })();
 </script>
 
