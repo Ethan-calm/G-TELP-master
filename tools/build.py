@@ -25,3 +25,6 @@ vbody = (root / 'src/vocab.html').read_text(encoding='utf-8').replace('/*VOCAB*/
 (root / 'dist/vocab.html').write_text(vbody, encoding='utf-8')
 (root / 'vocab.html').write_text(head.replace('manifest.webmanifest', 'vocab.webmanifest') + vbody.replace('<main', '</head>\n<body>\n<main', 1) + '\n</body>\n</html>\n', encoding='utf-8')
 print('built', len(body), 'bytes')
+kbody = (root / 'src/kelly.html').read_text(encoding='utf-8')
+(root / 'dist/kelly.html').write_text(kbody, encoding='utf-8')
+(root / 'kelly.html').write_text(head.replace('<link rel="manifest" href="manifest.webmanifest">\n', '') + kbody.replace('<main', '</head>\n<body>\n<main', 1) + '\n</body>\n</html>\n', encoding='utf-8')

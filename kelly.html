@@ -1,0 +1,314 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#d2394a">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon.svg">
+<style>:root{padding-top:env(safe-area-inset-top,0px)}body{margin:0}[hidden]{display:none!important}</style>
+<title>켈리지텔프</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Tinos:wght@400;700&family=IBM+Plex+Sans+KR:wght@400;500;700&display=swap">
+<style>
+/* Layout: 한 장짜리 2단 문제지를 폰 폭 한 줄로 — 위엔 문제/해설 탭, 아래로 왼쪽 단 → 오른쪽 단을 이어 붙인 원본 조각 */
+:root{
+  --paper:#f7f4f2; --sheet:#ffffff; --ink:#22201f; --muted:#6f6a66;
+  --accent:#d9534f; --accent-soft:#fde6e3; --line:#ecdcd8;
+  --ok:#1f8a5b; --ok-soft:#dff3e9;
+  --body:'Tinos','Times New Roman','IBM Plex Sans KR',-apple-system,'Apple SD Gothic Neo','Malgun Gothic',sans-serif;
+}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){
+  --paper:#171615; --sheet:#22201f; --ink:#efebe8; --muted:#a8a29d; --accent:#ff7b73; --accent-soft:#3b2421; --line:#3a3330; --ok:#4fd39a; --ok-soft:#173327; color-scheme:dark}}
+:root[data-theme="dark"]{
+  --paper:#171615; --sheet:#22201f; --ink:#efebe8; --muted:#a8a29d; --accent:#ff7b73; --accent-soft:#3b2421; --line:#3a3330; --ok:#4fd39a; --ok-soft:#173327; color-scheme:dark}
+*{box-sizing:border-box}
+html,body{background:var(--paper);color:var(--ink)}
+body{font-family:var(--body);font-size:16px;line-height:1.55;
+  padding-left:max(12px,env(safe-area-inset-left,0px));padding-right:max(12px,env(safe-area-inset-right,0px));padding-block:0 32px}
+body::before{content:"";position:fixed;inset:0 0 auto;height:env(safe-area-inset-top,0px);z-index:10;background:var(--paper)}
+main{max-width:720px;margin:0 auto;display:flex;flex-direction:column;gap:12px;padding-top:12px}
+h1{font-size:26px;margin:0;line-height:1.2;font-weight:700}
+h2{font-size:17px;margin:0}
+p{margin:0}
+button,input{font:inherit;color:inherit}
+button{cursor:pointer}
+button:focus-visible,input:focus-visible,label:focus-within{outline:2px solid var(--accent);outline-offset:2px}
+.muted{color:var(--muted)} .small{font-size:13.5px}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.between{justify-content:space-between}
+.btn{border:1.5px solid var(--ink);background:var(--sheet);border-radius:999px;padding:8px 16px;font-weight:700}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+.btn.small{padding:4px 12px;font-size:13.5px;font-weight:500}
+.panel{background:var(--sheet);border:1px solid var(--line);border-radius:12px;padding:14px;display:flex;flex-direction:column;gap:10px}
+.drop{display:flex;flex-direction:column;align-items:center;gap:6px;text-align:center;border:2px dashed var(--accent);border-radius:14px;padding:26px 16px;background:var(--sheet);cursor:pointer}
+.drop.over{background:var(--accent-soft)}
+.drop b{font-size:18px}
+.drop input{position:absolute;width:1px;height:1px;opacity:0}
+.set{display:grid;grid-template-columns:1fr auto;gap:8px;align-items:center;padding:10px 0;border-top:1px solid var(--line)}
+.set:first-of-type{border-top:0}
+.set button.open{all:unset;cursor:pointer;display:flex;flex-direction:column;gap:2px}
+.set button.open:focus-visible{outline:2px solid var(--accent)}
+
+/* 보기 */
+.bar{position:sticky;top:env(safe-area-inset-top,0px);z-index:5;background:var(--paper);padding-block:8px;display:flex;flex-direction:column;gap:8px;border-bottom:1px solid var(--line)}
+.seg{display:inline-flex;border:1.5px solid var(--ink);border-radius:999px;overflow:hidden}
+.seg button{border:0;background:var(--sheet);padding:7px 18px;font-weight:700}
+.seg button[aria-pressed="true"]{background:var(--ink);color:var(--paper)}
+.title{border:0;background:none;font-weight:700;font-size:17px;min-width:0;flex:1 1 120px;padding:4px 0;border-bottom:1px dashed transparent}
+.title:focus{border-bottom-color:var(--accent);outline:none}
+.pages{display:flex;flex-direction:column;gap:14px}
+.page{display:flex;flex-direction:column;gap:0;background:#fff;border-radius:10px;overflow:hidden;border:1px solid var(--line)}
+.page canvas{display:block;width:100%;height:auto;background:#fff}
+.page .cut{height:0;border-top:2px dashed #e3c9c4;margin:4px 14px}
+.page .tag{font-size:12px;color:#8a817c;background:#fbf3f1;padding:4px 12px;font-family:'IBM Plex Sans KR',sans-serif}
+.zoomwrap{overflow-x:auto}
+.cover{display:flex;flex-direction:column;align-items:center;gap:10px;text-align:center;padding:30px 16px}
+.omr{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:6px 14px}
+.omr .q{display:flex;align-items:center;gap:6px}
+.omr .n{font-weight:700;width:22px;text-align:right}
+.bub{width:30px;height:30px;border-radius:50%;border:1.5px solid var(--accent);background:var(--sheet);color:var(--accent);font-weight:700;font-size:14px;padding:0;display:grid;place-items:center}
+.bub[aria-pressed="true"]{background:var(--ink);border-color:var(--ink);color:var(--paper)}
+.pg{display:grid;grid-template-columns:56px 1fr auto;gap:10px;align-items:center}
+.pg img{width:56px;height:72px;object-fit:cover;border-radius:4px;border:1px solid var(--line)}
+.chip{border:1px solid var(--line);background:var(--sheet);border-radius:999px;padding:4px 11px;font-size:13.5px}
+.chip[aria-pressed="true"]{background:var(--accent);color:#fff;border-color:var(--accent)}
+input[type=range]{accent-color:var(--accent)}
+.toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(20px + env(safe-area-inset-bottom,0px));background:var(--ink);color:var(--paper);padding:8px 16px;border-radius:999px;font-size:14px;z-index:6}
+</style>
+
+</head>
+<body>
+<main id="app"></main>
+<div class="toast" id="toast" hidden></div>
+
+<script>
+(function(){
+'use strict';
+const $ = s => document.querySelector(s);
+const app = $('#app');
+const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+function toast(m){ const t = $('#toast'); t.textContent = m; t.hidden = false; clearTimeout(toast.h); toast.h = setTimeout(() => t.hidden = true, 2000); }
+
+/* ── 저장: 사진은 이 기기 브라우저(IndexedDB)에만 ── */
+const mem = new Map(); let dbp = null;
+function db(){
+  if (!dbp) dbp = new Promise((res, rej) => { try { const r = indexedDB.open('kelly-gtelp', 1); r.onupgradeneeded = () => r.result.createObjectStore('sets', { keyPath:'id' }); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); } catch (e) { rej(e); } }).catch(() => null);
+  return dbp;
+}
+async function tx(mode, fn){ const d = await db(); if (!d) return fn(null); return new Promise((res, rej) => { const t = d.transaction('sets', mode); const st = t.objectStore('sets'); const out = fn(st); t.oncomplete = () => res(out && out.result !== undefined ? out.result : out); t.onerror = () => rej(t.error); }); }
+async function allSets(){ try { const r = await tx('readonly', st => st ? st.getAll() : [...mem.values()]); return (r || []).sort((a, b) => b.created - a.created); } catch (e) { return [...mem.values()]; } }
+async function putSet(s){ mem.set(s.id, s); try { await tx('readwrite', st => st && st.put(s)); } catch (e) {} }
+async function delSet(id){ mem.delete(id); try { await tx('readwrite', st => st && st.delete(id)); } catch (e) {} }
+let prefs = { zoom:100 }; try { Object.assign(prefs, JSON.parse(localStorage.getItem('kelly-prefs') || '{}')); } catch (e) {}
+const savePrefs = () => { try { localStorage.setItem('kelly-prefs', JSON.stringify(prefs)); } catch (e) {} };
+
+/* ── 재배치: 픽셀은 그대로, 위치만 바꾼다 ──
+   1) 폰 화면의 검은 테두리를 빼고 종이 부분만 찾는다
+   2) 글자 줄을 찾고, 가운데에 세로 빈칸(단 사이)이 있는 줄은 2단으로 본다
+   3) 2단 구간은 왼쪽 단 전체 → 오른쪽 단 전체 순서로 이어 붙인다
+   4) 단 안의 아주 큰 빈 줄만 줄인다 (글자·그림은 그대로) */
+async function loadImg(blob){ const url = URL.createObjectURL(blob); const img = new Image(); img.src = url; await img.decode(); img._url = url; return img; }
+function runs(arr, test){ const out = []; let s = -1; for (let i = 0; i <= arr.length; i++) { const ok = i < arr.length && test(arr[i], i); if (ok && s < 0) s = i; if (!ok && s >= 0) { out.push([s, i - 1]); s = -1; } } return out; }
+const longest = rs => rs.reduce((a, b) => (b[1] - b[0] > a[1] - a[0] ? b : a), [0, -1]);
+function analyze(img){
+  const N = img.naturalWidth, M = img.naturalHeight, s = Math.min(1, 1100 / N);
+  const w = Math.max(1, Math.round(N * s)), h = Math.max(1, Math.round(M * s));
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  const g = c.getContext('2d', { willReadFrequently:true }); g.drawImage(img, 0, 0, w, h);
+  const d = g.getImageData(0, 0, w, h).data, L = new Uint8Array(w * h);
+  for (let i = 0, j = 0; i < L.length; i++, j += 4) L[i] = (d[j] * 299 + d[j + 1] * 587 + d[j + 2] * 114) / 1000;
+  // 1) 종이 영역
+  const rowB = new Float32Array(h); for (let y = 0; y < h; y++) { let n = 0; for (let x = 0; x < w; x++) if (L[y * w + x] > 170) n++; rowB[y] = n / w; }
+  const join = (rs, gap) => rs.reduce((m, r) => { const l = m[m.length - 1]; if (l && r[0] - l[1] <= gap) l[1] = r[1]; else m.push(r.slice()); return m; }, []);
+  // 굵은 제목 줄처럼 글자가 빽빽한 줄에서 끊기지 않게 기준을 낮추고 짧은 끊김은 잇는다
+  let [py0, py1] = longest(join(runs(rowB, v => v > 0.4), Math.round(h * 0.02))); if (py1 < py0) { py0 = 0; py1 = h - 1; }
+  const colB = new Float32Array(w); for (let x = 0; x < w; x++) { let n = 0; for (let y = py0; y <= py1; y++) if (L[y * w + x] > 170) n++; colB[x] = n / (py1 - py0 + 1); }
+  let [px0, px1] = longest(join(runs(colB, v => v > 0.5), Math.round(w * 0.02))); if (px1 < px0) { px0 = 0; px1 = w - 1; }
+  const pw = px1 - px0 + 1, ph = py1 - py0 + 1;
+  const ink = (x, y) => L[y * w + x] < 140;
+  const rowInk = (xa, xb, ya, yb) => { const r = new Uint16Array(yb - ya + 1); for (let y = ya; y <= yb; y++) { let n = 0; for (let x = xa; x <= xb; x++) if (ink(x, y)) n++; r[y - ya] = n; } return r; };
+  const linesIn = (xa, xb, ya, yb) => { const r = rowInk(xa, xb, ya, yb); const ls = runs(r, v => v > 0); const m = []; ls.forEach(l => { const a = [l[0] + ya, l[1] + ya]; if (m.length && a[0] - m[m.length - 1][1] <= 2) m[m.length - 1][1] = a[1]; else m.push(a); }); return m; };
+  const inkX = (xa, xb, ya, yb) => { let lo = xb, hi = xa; for (let y = ya; y <= yb; y++) for (let x = xa; x <= xb; x++) if (ink(x, y)) { if (x < lo) lo = x; if (x > hi) hi = x; } return hi >= lo ? [lo, hi] : null; };
+  // 2) 줄마다 가운데 세로 빈칸 찾기
+  const cx0 = px0 + Math.round(pw * 0.3), cx1 = px0 + Math.round(pw * 0.7), minGut = Math.max(8, pw * 0.022);
+  const lines = linesIn(px0, px1, py0, py1).map(([a, b]) => {
+    const col = new Uint8Array(cx1 - cx0 + 1);
+    for (let x = cx0; x <= cx1; x++) { for (let y = a; y <= b; y++) if (ink(x, y)) { col[x - cx0] = 1; break; } }
+    const gaps = runs(col, v => v === 0).filter(z => z[1] - z[0] + 1 >= minGut).map(z => [z[0] + cx0, z[1] + cx0]);
+    return { a, b, gut: gaps.length ? gaps : null };   /* 가운데 쪽 세로 빈칸 전부 */
+  });
+  // 연속된 2단 줄 묶기
+  const groups = [];
+  lines.forEach(l => { const two = !!l.gut; const last = groups[groups.length - 1]; if (last && last.two === two) last.lines.push(l); else groups.push({ two, lines:[l] }); });
+  groups.forEach(gp => { if (gp.two) { const hh = gp.lines[gp.lines.length - 1].b - gp.lines[0].a; if (gp.lines.length < 6 || hh < ph * 0.15) gp.two = false; /* 제목 줄처럼 짧은 구간은 2단으로 보지 않음 */ } });
+  // 2단 구간 맨 위의 큰 글씨 줄(머리말·제목)은 전체 폭 조각으로 떼어 낸다
+  for (let i = 0; i < groups.length; i++) {
+    const gp = groups[i]; if (!gp.two) continue;
+    const hs = gp.lines.map(l => l.b - l.a + 1).sort((x, y) => x - y), med = hs[Math.floor(hs.length / 2)];
+    let k = 0; while (k < gp.lines.length - 6 && gp.lines[k].b - gp.lines[k].a + 1 > med * 1.5) k++;
+    if (k) { groups.splice(i, 0, { two:false, lines: gp.lines.splice(0, k) }); i++; }
+  }
+  const merged = []; groups.forEach(gp => { const last = merged[merged.length - 1]; if (last && !last.two && !gp.two) last.lines.push(...gp.lines); else merged.push({ two:gp.two, lines:gp.lines.slice() }); });
+  // 3) 조각 만들기
+  const pieces = [];
+  /* 폰 화면의 떠 있는 회색 버튼(텍스트 인식 등): 맨 끝 조각이 오른쪽 구석에만 있고 진한 글자 픽셀이 하나도 없으면 빼기 */
+  const isOverlay = (xa, xb, sg) => { const ex = inkX(xa, xb, sg[0], sg[1]); if (!ex || ex[0] < px0 + pw * 0.75) return false;
+    for (let y = sg[0]; y <= sg[1]; y++) for (let x = ex[0]; x <= ex[1]; x++) if (L[y * w + x] < 80) return false; return true; };
+  const piece = (xa, xb, ya, yb, label) => { const segs = linesIn(xa, xb, ya, yb); while (segs.length && isOverlay(xa, xb, segs[segs.length - 1])) segs.pop(); if (!segs.length) return; const ex = inkX(xa, xb, segs[0][0], segs[segs.length - 1][1]); if (!ex) return; pieces.push({ x0:ex[0], x1:ex[1], segs, label }); };
+  merged.forEach(gp => {
+    const ya = gp.lines[0].a, yb = gp.lines[gp.lines.length - 1].b;
+    if (!gp.two) return piece(px0, px1, ya, yb, '');
+    const cnt = new Uint16Array(cx1 - cx0 + 1);
+    gp.lines.forEach(l => { if (l.gut) l.gut.forEach(z => { for (let x = z[0]; x <= z[1]; x++) cnt[x - cx0]++; }); });
+    let mx = 0; cnt.forEach(v => { if (v > mx) mx = v; });
+    /* 가장 많은 줄이 함께 비어 있는 세로 띠 = 단 사이. 같으면 종이 가운데에 가까운 쪽 */
+    const mid = (px0 + px1) / 2 - cx0;
+    const plateau = runs(cnt, v => v === mx).sort((p1, p2) => Math.abs((p1[0] + p1[1]) / 2 - mid) - Math.abs((p2[0] + p2[1]) / 2 - mid))[0];
+    const split = cx0 + Math.round((plateau[0] + plateau[1]) / 2);
+    piece(px0, split, ya, yb, '왼쪽 단'); piece(split + 1, px1, ya, yb, '오른쪽 단');
+  });
+  return { s, pieces, paper:[px0, py0, px1, py1] };
+}
+function render(img, res){
+  const k = 1 / res.s, out = [];
+  res.pieces.forEach(p => {
+    const hs = p.segs.map(([a, b]) => b - a + 1).sort((a, b) => a - b); const med = hs[Math.floor(hs.length / 2)] || 10;
+    const cap = Math.round(med * 1.6), pad = Math.round(med * 0.8);
+    let H = pad * 2; p.segs.forEach((sg, i) => { H += sg[1] - sg[0] + 1; if (i) H += Math.min(sg[0] - p.segs[i - 1][1] - 1, cap); });
+    const W = p.x1 - p.x0 + 1 + pad * 2;
+    const c = document.createElement('canvas'); c.width = Math.round(W * k); c.height = Math.round(H * k);
+    const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
+    let y = pad;
+    p.segs.forEach((sg, i) => {
+      if (i) y += Math.min(sg[0] - p.segs[i - 1][1] - 1, cap);
+      const top = sg[0] - 2, hh = sg[1] - sg[0] + 5;   // 위아래 2px 여유 (글자 끝이 잘리지 않게)
+      g.drawImage(img, (p.x0 - 2) * k, top * k, (W - pad * 2 + 4) * k, hh * k, (pad - 2) * k, (y - 2) * k, (W - pad * 2 + 4) * k, hh * k);
+      y += sg[1] - sg[0] + 1;
+    });
+    c.setAttribute('role', 'img'); c.setAttribute('aria-label', '문제지 ' + (p.label || '전체 폭') + ' 부분');
+    out.push({ canvas:c, label:p.label });
+  });
+  return out;
+}
+const cache = new Map();
+async function pageView(page, key){
+  if (cache.has(key)) return cache.get(key);
+  const img = await loadImg(page.blob);
+  let v;
+  try { const res = analyze(img); v = { img, parts: render(img, res), paper: res.paper.map(x => x / res.s) }; }
+  catch (e) { v = { img, parts:[], paper:null }; }
+  cache.set(key, v); return v;
+}
+
+/* ── 화면 ── */
+let sets = [], cur = null, tab = 'q', original = false, editPages = false, armDel = null, showA = {};
+const kindLabel = { q:'문제', a:'해설' };
+async function home(){
+  sets = await allSets(); cur = null;
+  app.innerHTML = `<header class="row between" style="align-items:flex-end"><div><h1>켈리지텔프</h1>
+      <p class="muted small">문제·해설 사진을 폰에서 읽기 좋게 다시 배치해요. 개인 공부용 보기 도구이며, 내용은 한 글자도 바꾸지 않아요.</p></div></header>
+    <label class="drop" id="drop"><input type="file" id="file" accept="image/*" multiple>
+      <b>사진 올리기</b><span class="muted small">문제 사진과 해설 사진을 함께 골라 주세요 (여러 장 가능).<br>2단 편집을 찾아 왼쪽 단 → 오른쪽 단 순서로 이어 붙여요.</span></label>
+    <section class="panel"><div class="row between"><h2>저장한 문제</h2><span class="muted small">${sets.length}개 · 이 기기에만 저장</span></div>
+      ${sets.length ? sets.map(s => `<div class="set"><button class="open" data-open="${s.id}"><b>${esc(s.title)}</b>
+        <span class="muted small">문제 ${s.pages.filter(p => p.kind === 'q').length}장 · 해설 ${s.pages.filter(p => p.kind === 'a').length}장${Object.keys(s.answers || {}).length ? ' · 내 답 ' + Object.keys(s.answers).length + '개 표시' : ''}</span></button>
+        <button class="btn small" data-del="${s.id}">${armDel === s.id ? '정말 삭제' : '삭제'}</button></div>`).join('')
+      : '<p class="muted small">아직 없어요. 위에서 사진을 올리면 날짜별로 쌓여요.</p>'}</section>
+    <p class="muted small">사진은 어디로도 보내지 않고 이 브라우저에만 저장돼요. 원본 자료의 공유 금지 안내를 지켜 개인 공부에만 써 주세요.</p>`;
+}
+async function addFiles(files){
+  files = [...files].filter(f => f.type.startsWith('image/'));
+  if (!files.length) return toast('사진 파일만 올릴 수 있어요');
+  files.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric:true }));
+  const nq = Math.ceil(files.length / 2);
+  const d = new Date(), wd = '일월화수목금토'[d.getDay()];
+  const set = { id:'s' + Date.now(), created:Date.now(), title:`${d.getMonth() + 1}/${d.getDate()} (${wd}) 매일 문법`,
+    pages: files.map((f, i) => ({ blob:f, name:f.name, kind: files.length === 1 ? 'q' : (i < nq ? 'q' : 'a') })), answers:{}, nq:5 };
+  await putSet(set); open(set.id, true);
+}
+async function open(id, fresh){
+  sets = await allSets(); cur = sets.find(s => s.id === id) || mem.get(id); if (!cur) return home();
+  tab = 'q'; original = false; editPages = !!fresh && cur.pages.length > 1; await view(); window.scrollTo(0, 0);
+}
+async function view(){
+  const s = cur, pages = s.pages.map((p, i) => Object.assign({ i }, p)).filter(p => p.kind === tab);
+  const nA = s.pages.filter(p => p.kind === 'a').length;
+  let h = `<div class="bar"><div class="row between"><button class="btn small" data-home>← 목록</button>
+      <input class="title" id="title" value="${esc(s.title)}" aria-label="제목"></div>
+    <div class="row between"><div class="seg" role="group" aria-label="보기"><button data-tab="q" aria-pressed="${tab === 'q'}">문제</button><button data-tab="a" aria-pressed="${tab === 'a'}">해설</button></div>
+      <div class="row"><button class="chip" data-orig aria-pressed="${original}">원본 그대로</button><button class="chip" data-edit aria-pressed="${editPages}">사진 순서·종류</button></div></div>
+    <label class="row small muted" for="zoom">글자 크기 <input type="range" id="zoom" min="100" max="170" step="10" value="${prefs.zoom}" style="flex:1"> <span>${prefs.zoom}%</span></label></div>`;
+  if (editPages) {
+    h += `<section class="panel"><h2>사진마다 문제/해설 고르기</h2><p class="muted small">올린 순서가 다르면 여기서 바꿔 주세요.</p>
+      ${s.pages.map((p, i) => `<div class="pg"><img alt="" src="${URL.createObjectURL(p.blob)}"><span class="small">${i + 1}. ${esc(p.name || '사진')}</span>
+        <span class="row"><button class="chip" data-kind="${i}|q" aria-pressed="${p.kind === 'q'}">문제</button><button class="chip" data-kind="${i}|a" aria-pressed="${p.kind === 'a'}">해설</button>
+        <button class="chip" data-up="${i}" ${i ? '' : 'disabled'} aria-label="위로">↑</button></span></div>`).join('')}
+      <button class="btn primary" data-edit style="align-self:flex-start">다 됐어요</button></section>`;
+  }
+  if (tab === 'q') {
+    h += `<section class="panel"><div class="row between"><h2>내 답 표시</h2>
+      <span class="row"><button class="chip" data-nq="-1" aria-label="문항 줄이기">−</button><span class="small">${s.nq}문항</span><button class="chip" data-nq="1" aria-label="문항 늘리기">+</button></span></div>
+      <div class="omr">${Array.from({ length:s.nq }, (_, i) => `<div class="q"><span class="n">${i + 1}</span>${['a', 'b', 'c', 'd'].map(o => `<button class="bub" data-ans="${i + 1}|${o}" aria-pressed="${(s.answers || {})[i + 1] === o}" aria-label="${i + 1}번 ${o}">${o}</button>`).join('')}</div>`).join('')}</div>
+      <p class="muted small">문제를 풀며 고른 답을 칠해 두고, 해설 탭에서 맞춰 보세요.</p></section>`;
+  }
+  if (tab === 'a' && !showA[s.id] && nA) {
+    h += `<div class="panel cover"><h2>해설은 가려 두었어요</h2><p class="muted small">문제를 다 풀었으면 펼치세요.</p>
+      ${Object.keys(s.answers || {}).length ? `<p class="small">내 답: ${Object.entries(s.answers).sort((a, b) => a[0] - b[0]).map(([n, o]) => `${n}) (${o})`).join('  ')}</p>` : ''}
+      <button class="btn primary" data-reveal>해설 펼치기</button></div>`;
+    app.innerHTML = h; return;
+  }
+  if (tab === 'a' && Object.keys(s.answers || {}).length) h += `<p class="panel small">내 답: <b>${Object.entries(s.answers).sort((a, b) => a[0] - b[0]).map(([n, o]) => `${n}) (${o})`).join('&nbsp;&nbsp; ')}</b></p>`;
+  if (!pages.length) h += `<p class="panel muted">${kindLabel[tab]} 사진이 없어요. "사진 순서·종류"에서 바꿔 주세요.</p>`;
+  h += `<div class="pages" id="pages">${pages.map(p => `<div class="zoomwrap"><div class="page" id="pg-${p.i}" style="width:${prefs.zoom}%"><p class="tag">불러오는 중…</p></div></div>`).join('')}</div>`;
+  app.innerHTML = h;
+  for (const p of pages) {
+    const v = await pageView(p, s.id + ':' + p.i + ':' + (p.name || ''));
+    const box = document.getElementById('pg-' + p.i); if (!box) return;
+    box.innerHTML = '';
+    if (original || !v.parts.length) {
+      const c = document.createElement('canvas'); const [x0, y0, x1, y1] = v.paper || [0, 0, v.img.naturalWidth, v.img.naturalHeight];
+      c.width = Math.round(x1 - x0); c.height = Math.round(y1 - y0); c.getContext('2d').drawImage(v.img, x0, y0, c.width, c.height, 0, 0, c.width, c.height);
+      if (!original) box.insertAdjacentHTML('beforeend', '<p class="tag">2단을 찾지 못해 원본 그대로 보여요</p>');
+      box.appendChild(c);
+    } else {
+      v.parts.forEach((pt, i) => {
+        if (pt.label === '오른쪽 단' && i) box.insertAdjacentHTML('beforeend', '<div class="cut"></div><p class="tag">↓ 오른쪽 단</p>');
+        box.appendChild(pt.canvas);
+      });
+    }
+  }
+}
+
+/* ── 이벤트 ── */
+app.addEventListener('change', e => {
+  if (e.target.id === 'file') { addFiles(e.target.files); e.target.value = ''; }
+  if (e.target.id === 'title' && cur) { cur.title = e.target.value.trim() || cur.title; putSet(cur); toast('제목을 저장했어요'); }
+  if (e.target.id === 'zoom') { prefs.zoom = +e.target.value; savePrefs(); document.querySelectorAll('.page').forEach(p => p.style.width = prefs.zoom + '%'); e.target.nextElementSibling.textContent = prefs.zoom + '%'; }
+});
+app.addEventListener('input', e => { if (e.target.id === 'zoom') { document.querySelectorAll('.page').forEach(p => p.style.width = e.target.value + '%'); e.target.nextElementSibling.textContent = e.target.value + '%'; } });
+app.addEventListener('click', async e => {
+  const b = e.target.closest('button'); if (!b) return; const d = b.dataset;
+  if (d.open) { armDel = null; return open(d.open); }
+  if (d.del) { if (armDel !== d.del) { armDel = d.del; return home(); } armDel = null; await delSet(d.del); toast('삭제했어요'); return home(); }
+  if (d.home !== undefined) { armDel = null; return home(); }
+  if (d.tab) { tab = d.tab; await view(); return; }
+  if (d.orig !== undefined) { original = !original; return view(); }
+  if (d.edit !== undefined) { editPages = !editPages; return view(); }
+  if (d.reveal !== undefined) { showA[cur.id] = true; return view(); }
+  if (d.kind) { const [i, k] = d.kind.split('|'); cur.pages[+i].kind = k; await putSet(cur); return view(); }
+  if (d.up) { const i = +d.up; [cur.pages[i - 1], cur.pages[i]] = [cur.pages[i], cur.pages[i - 1]]; await putSet(cur); return view(); }
+  if (d.nq) { cur.nq = Math.max(1, Math.min(30, cur.nq + +d.nq)); await putSet(cur); return view(); }
+  if (d.ans) { const [n, o] = d.ans.split('|'); cur.answers = cur.answers || {}; if (cur.answers[n] === o) delete cur.answers[n]; else cur.answers[n] = o; await putSet(cur); const y = scrollY; await view(); scrollTo(0, y); }
+});
+app.addEventListener('dragover', e => { const dz = e.target.closest('#drop'); if (dz) { e.preventDefault(); dz.classList.add('over'); } });
+app.addEventListener('dragleave', e => { const dz = e.target.closest('#drop'); if (dz) dz.classList.remove('over'); });
+app.addEventListener('drop', e => { const dz = e.target.closest('#drop'); if (dz) { e.preventDefault(); dz.classList.remove('over'); addFiles(e.dataTransfer.files); } });
+document.addEventListener('paste', e => { if (cur) return; const fs = [...(e.clipboardData || {}).files || []]; if (fs.length) addFiles(fs); });
+home();
+})();
+</script>
+
+</body>
+</html>
