@@ -136,6 +136,14 @@ button.wday{cursor:pointer}
 .bub[aria-pressed="true"]{background:var(--ink);border-color:var(--ink);color:var(--bg)}
 .bub.key[aria-pressed="true"]{background:var(--ok);border-color:var(--ok);color:#06251a}
 .bub.mine{box-shadow:inset 0 0 0 2px var(--accent)}
+.orow.k{grid-template-columns:26px 46px 1px repeat(4,1fr) 30px;gap:6px}
+.ohead{display:grid;grid-template-columns:26px 46px 1px 1fr 30px;gap:6px;font-size:11.5px;color:var(--muted);text-align:center;letter-spacing:.04em}
+.ohead span:nth-child(4){text-align:center}
+.vr{width:1px;height:30px;background:var(--line)}
+.mine{height:40px;border-radius:12px;display:grid;place-items:center;font-family:var(--en);font-weight:700;font-size:16px;background:var(--accent-soft);color:var(--accent);border:1.5px solid var(--accent)}
+.mine.none{background:none;border:1.5px dashed var(--line);color:var(--muted);font-family:var(--body);font-size:12px;font-weight:500}
+.mine.o{background:var(--ok-soft);color:var(--ok);border-color:var(--ok)}
+.mine.x{background:var(--bad-soft);color:var(--bad);border-color:var(--bad)}
 .mark{width:30px;height:30px;border-radius:50%;display:grid;place-items:center;font-weight:700;font-size:15px}
 .mark.o{background:var(--ok-soft);color:var(--ok)} .mark.x{background:var(--bad-soft);color:var(--bad)}
 .score{display:flex;align-items:center;gap:14px;padding:14px;border-radius:16px;background:var(--raise)}
@@ -575,16 +583,23 @@ function setTab(t){
   window.scrollTo(0, (scrollPos[cur.id] || {})[t] || 0);   /* 두 탭은 이미 그려져 있어서 바로 제자리로 */
 }
 /* OMR: 문제 탭은 내 답, 해설 탭은 정답 체크 + O/X */
+function mineHTML(s, n){ const a = (s.answers || {})[n], k = (s.key || {})[n];
+  return a ? `<span class="mine ${k ? (a === k ? 'o' : 'x') : ''}" aria-label="${n}번 내 답 ${a}">${a}</span>` : `<span class="mine none" aria-label="${n}번 내 답 없음">없음</span>`; }
+function markHTML(s, n){ const a = (s.answers || {})[n], k = (s.key || {})[n];
+  return k ? (a === k ? '<span class="mark o" aria-label="정답">O</span>' : '<span class="mark x" aria-label="오답">X</span>') : '<span></span>'; }
 function omrHTML(s, mode){
   const a = s.answers || {}, k = s.key || {};
+  if (mode === 'key')   /* 왼쪽 내 답 | 오른쪽 정답 고르기 | 결과 */
+    return `<div class="omr"><div class="ohead"><span>번호</span><span>내 답</span><span></span><span>정답 고르기</span><span>결과</span></div>
+      ${Array.from({ length:s.nq }, (_, i) => { const n = i + 1;
+        return `<div class="orow k" data-row="${n}"><span class="n num">${n}</span>${mineHTML(s, n)}<span class="vr"></span>${['a', 'b', 'c', 'd'].map(o =>
+          `<button class="bub key" data-key="${n}|${o}" aria-pressed="${k[n] === o}" aria-label="${n}번 정답 ${o}">${o}</button>`).join('')}${markHTML(s, n)}</div>`; }).join('')}</div>`;
   return `<div class="omr">${Array.from({ length:s.nq }, (_, i) => { const n = i + 1;
-    const mark = mode === 'key' && k[n] ? (a[n] === k[n] ? '<span class="mark o" aria-label="정답">O</span>' : '<span class="mark x" aria-label="오답">X</span>') : '<span></span>';
-    return `<div class="orow"><span class="n num">${n}</span>${['a', 'b', 'c', 'd'].map(o => mode === 'key'
-      ? `<button class="bub key ${a[n] === o ? 'mine' : ''}" data-key="${n}|${o}" aria-pressed="${k[n] === o}" aria-label="${n}번 정답 ${o}">${o}</button>`
-      : `<button class="bub" data-ans="${n}|${o}" aria-pressed="${a[n] === o}" aria-label="${n}번 내 답 ${o}">${o}</button>`).join('')}${mark}</div>`; }).join('')}</div>`;
+    return `<div class="orow"><span class="n num">${n}</span>${['a', 'b', 'c', 'd'].map(o =>
+      `<button class="bub" data-ans="${n}|${o}" aria-pressed="${a[n] === o}" aria-label="${n}번 내 답 ${o}">${o}</button>`).join('')}<span></span></div>`; }).join('')}</div>`;
 }
 function scoreHTML(s, pop){
-  const g = graded(s); if (!g.n) return `<p class="small muted">해설을 보고 각 번호의 정답을 눌러 주세요. 빨간 테두리가 내 답이에요.</p>`;
+  const g = graded(s); if (!g.n) return `<p class="small muted">해설을 보며 오른쪽에서 각 번호의 정답을 눌러 주세요. 왼쪽은 내가 고른 답이에요.</p>`;
   const all = g.n === s.nq, perfect = g.c === g.n;
   const words = !all ? `${s.nq - g.n}문제 남았어요` : perfect ? '완벽해요! 오늘 문법 정복' : g.c >= s.nq - 1 ? `거의 다 왔어요! ${g.wrong.join(', ')}번만 다시 보기` : `틀린 번호: ${g.wrong.join(', ')}번 — 해설을 한 번 더 읽어 봐요`;
   return `<div class="score ${all && perfect ? 'perfect' : ''} ${pop ? 'pop' : ''}"><b class="num">${g.c}/${g.n}</b><div><b style="font-family:var(--body);font-size:15px">${words}</b><p class="small muted">맞힌 문제 / 채점한 문제</p></div></div>`;
@@ -659,9 +674,9 @@ app.addEventListener('input', e => { if (e.target.id === 'zoom') { document.quer
 function refreshMarks(){   /* 동그라미·O/X·점수만 바꾼다 (화면은 그대로) */
   const s = cur, a = s.answers || {}, k = s.key || {};
   document.querySelectorAll('[data-ans]').forEach(x => { const [n, o] = x.dataset.ans.split('|'); x.setAttribute('aria-pressed', a[n] === o); });
-  document.querySelectorAll('[data-key]').forEach(x => { const [n, o] = x.dataset.key.split('|'); x.setAttribute('aria-pressed', k[n] === o); x.classList.toggle('mine', a[n] === o); });
-  document.querySelectorAll('[data-pane="a"] .orow').forEach((row, i) => { const n = i + 1, m = row.lastElementChild;
-    m.outerHTML = k[n] ? (a[n] === k[n] ? '<span class="mark o" aria-label="정답">O</span>' : '<span class="mark x" aria-label="오답">X</span>') : '<span></span>'; });
+  document.querySelectorAll('[data-key]').forEach(x => { const [n, o] = x.dataset.key.split('|'); x.setAttribute('aria-pressed', k[n] === o); });
+  document.querySelectorAll('[data-row]').forEach(row => { const n = row.dataset.row;
+    row.children[1].outerHTML = mineHTML(s, n); row.lastElementChild.outerHTML = markHTML(s, n); });
   const c = $('#cntq'); if (c) c.textContent = Object.keys(a).length + '/' + s.nq;
 }
 app.addEventListener('click', async e => {
