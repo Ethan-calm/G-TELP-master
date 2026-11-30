@@ -107,7 +107,7 @@ const cloudReady = (async () => {
   } catch (e) { return null; }
 })().then(c => { cloudState = c ? 'on' : 'off'; return c; });
 
-const meta = s => ({ title:s.title, created:s.created, nq:s.nq || 5, answers:s.answers || {}, pages:s.pages.map(p => ({ asset:p.asset || null, name:p.name || '', kind:p.kind })) });
+const meta = s => ({ title:s.title, date:s.date || '', created:s.created, nq:s.nq || 5, answers:s.answers || {}, pages:s.pages.map(p => ({ asset:p.asset || null, name:p.name || '', kind:p.kind })) });
 const OK_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'];
 async function uploadable(blob){
   if (OK_TYPES.includes(blob.type) && blob.size < 19e6) return blob;
@@ -144,9 +144,15 @@ async function allSets(){
     if (!l) { by.set(r.id, r); mem.set(r.id, r); return; }   /* 다른 기기에서 올린 것, 또는 지워진 기기 저장소 */
     if (pending.has(l.id) || l.synced === false) return;    /* 아직 올리는 중인 내 수정이 우선 */
     l.pages = r.pages.map((rp, i) => Object.assign({}, rp, l.pages[i] && l.pages[i].asset === rp.asset && l.pages[i].blob ? { blob:l.pages[i].blob } : {}));
-    Object.assign(l, { title:r.title, created:r.created, nq:r.nq, answers:r.answers, synced:true }); mem.set(l.id, l);
+    Object.assign(l, { title:r.title, date:r.date || l.date || '', created:r.created, nq:r.nq, answers:r.answers, synced:true }); mem.set(l.id, l);
   });
-  const out = [...by.values()].sort((a, b) => b.created - a.created);
+  const out = [...by.values()];
+  /* 날짜를 묻기 전에 올린 문제(날짜 없음)는 11월 27일 문제로 — 사용자 요청 */
+  out.filter(s => !s.date && s.created < MIGRATE_BEFORE).forEach(s => {
+    s.date = '2026-11-27'; if (/매일 문법$/.test(s.title || '')) s.title = titleFor(s.date);
+    localPut(s); if (remote) cloudPut(s);
+  });
+  out.sort((a, b) => (b.date || '').localeCompare(a.date || '') || b.created - a.created);
   if (remote) out.filter(s => !s.synced && !pending.has(s.id)).forEach(s => cloudPut(s).then(ok => { if (ok && !cur) home(); }));   /* 예전에 기기에만 저장된 것 올리기 */
   return out;
 }
@@ -163,6 +169,12 @@ async function pageBlob(p){
   p.blob = await r.blob(); if (cur) localPut(cur);   /* 다음엔 기기 사본으로 빠르게 */
   return p.blob;
 }
+const MIGRATE_BEFORE = 1796040000000;   /* 이 버전을 올린 시각 무렵 */
+const WD = '일월화수목금토';
+const pad2 = n => String(n).padStart(2, '0');
+const isoOf = d => d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate());
+const dateOf = iso => { const [y, m, d] = iso.split('-').map(Number); return new Date(y, m - 1, d); };
+const titleFor = iso => { const d = dateOf(iso); return `${d.getMonth() + 1}/${d.getDate()} (${WD[d.getDay()]}) 매일 문법`; };
 const thumb = p => p.blob ? URL.createObjectURL(p.blob) : (p.asset ? '/_blob/' + p.asset : '');
 let prefs = { zoom:100 }; try { Object.assign(prefs, JSON.parse(localStorage.getItem('kelly-prefs') || '{}')); } catch (e) {}
 const savePrefs = () => { try { localStorage.setItem('kelly-prefs', JSON.stringify(prefs)); } catch (e) {} };
@@ -286,7 +298,8 @@ async function home(){
   sets = list;
   app.innerHTML = `<header class="row between" style="align-items:flex-end"><div><h1>켈리지텔프</h1>
       <p class="muted small">문제·해설 사진을 폰에서 읽기 좋게 다시 배치해요. 개인 공부용 보기 도구이며, 내용은 한 글자도 바꾸지 않아요.</p></div></header>
-    <label class="drop" id="drop"><input type="file" id="file" accept="image/*" multiple>
+    ${pendingFiles ? dateAsk() : ''}
+    <label class="drop" id="drop" ${pendingFiles ? 'hidden' : ''}><input type="file" id="file" accept="image/*" multiple>
       <b>사진 올리기</b><span class="muted small">문제 사진과 해설 사진을 함께 골라 주세요 (여러 장 가능).<br>2단 편집을 찾아 왼쪽 단 → 오른쪽 단 순서로 이어 붙여요.</span></label>
     <section class="panel"><div class="row between"><h2>저장한 문제</h2><span class="muted small">${sets.length}개 · ${cloudState === 'on' ? '계정에 저장됨' : cloudState === 'wait' ? '저장소 확인 중…' : '이 기기에만 저장'}</span></div>
       ${sets.length ? sets.map(s => `<div class="set"><button class="open" data-open="${s.id}"><b>${esc(s.title)}</b>
@@ -295,13 +308,25 @@ async function home(){
       : '<p class="muted small">아직 없어요. 위에서 사진을 올리면 날짜별로 쌓여요.</p>'}</section>
     <p class="muted small">${cloudState === 'on' ? '한 번 올린 사진은 내 계정의 이 앱 저장소에 보관돼요. 앱을 닫거나 다른 기기에서 열어도 그대로 있어요. 이 앱 링크를 다른 사람과 공유하지 마세요 (원본 자료의 공유 금지 안내).' : '지금은 이 브라우저에만 저장돼요. claude.ai에서 열면 계정에 보관돼요. 원본 자료의 공유 금지 안내를 지켜 개인 공부에만 써 주세요.'}</p>`;
 }
+/* 사진을 고르면 먼저 몇 월 며칠 문제인지 묻는다 */
+let pendingFiles = null, pendingDate = '';
+function recentWeekdays(){ const out = []; const d = new Date(); while (out.length < 5) { if (d.getDay() % 6) out.push(isoOf(d)); d.setDate(d.getDate() - 1); } return out; }
+function dateAsk(){
+  return `<section class="panel" id="ask" style="border:2px solid var(--accent)"><h2>몇 월 며칠 문제인가요?</h2>
+    <p class="muted small">사진 ${pendingFiles.length}장을 이 날짜의 문제로 저장해요.</p>
+    <div class="row">${recentWeekdays().map(iso => { const d = dateOf(iso); return `<button class="chip" data-pick="${iso}" aria-pressed="${pendingDate === iso}">${d.getMonth() + 1}/${d.getDate()} (${WD[d.getDay()]})</button>`; }).join('')}</div>
+    <label class="row small" for="askdate">다른 날짜 <input type="date" id="askdate" value="${pendingDate}" style="font:inherit;padding:5px 8px;border:1px solid var(--line);border-radius:8px;background:var(--sheet);color:var(--ink)"></label>
+    <div class="row"><button class="btn primary" data-askok ${pendingDate ? '' : 'disabled'}>${pendingDate ? titleFor(pendingDate).replace(' 매일 문법', '') + ' 문제로 저장' : '날짜를 골라 주세요'}</button><button class="btn small" data-askno>취소</button></div></section>`;
+}
 async function addFiles(files){
   files = [...files].filter(f => f.type.startsWith('image/'));
   if (!files.length) return toast('사진 파일만 올릴 수 있어요');
+  pendingFiles = files; pendingDate = ''; await home(); const a = $('#ask'); if (a) a.scrollIntoView({ block:'center' });
+}
+async function saveFiles(files, iso){
   files.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric:true }));
   const nq = Math.ceil(files.length / 2);
-  const d = new Date(), wd = '일월화수목금토'[d.getDay()];
-  const set = { id:'s' + Date.now(), created:Date.now(), title:`${d.getMonth() + 1}/${d.getDate()} (${wd}) 매일 문법`,
+  const set = { id:'s' + Date.now(), created:Date.now(), date:iso, title:titleFor(iso),
     pages: files.map((f, i) => ({ blob:f, name:f.name, kind: files.length === 1 ? 'q' : (i < nq ? 'q' : 'a') })), answers:{}, nq:5 };
   await localPut(set);
   cloudPut(set).then(ok => { if (cloudState === 'on') toast(ok ? '사진을 계정에 저장했어요' : '계정 저장에 실패했어요. 다음에 열 때 다시 올려요'); });
@@ -330,7 +355,7 @@ async function view(keepY){
   const s = cur, y0 = keepY ? scrollY : null;
   const nA = s.pages.filter(p => p.kind === 'a').length, revealed = showA[s.id] || !nA;
   let h = `<div class="bar"><div class="row between"><button class="btn small" data-home>← 목록</button>
-      <input class="title" id="title" value="${esc(s.title)}" aria-label="제목"></div>
+      <input class="title" id="title" value="${esc(s.title)}" aria-label="제목"><input type="date" id="setdate" value="${s.date || ''}" aria-label="문제 날짜" style="font:inherit;font-size:14px;padding:4px 6px;border:1px solid var(--line);border-radius:8px;background:var(--sheet);color:var(--ink)"></div>
     <div class="row between"><div class="seg" role="group" aria-label="보기"><button data-tab="q" aria-pressed="${tab === 'q'}">문제</button><button data-tab="a" aria-pressed="${tab === 'a'}">해설</button></div>
       <div class="row"><button class="chip" data-head aria-pressed="${showHead}" style="visibility:${tab === 'q' ? 'visible' : 'hidden'}">맨 위 안내 보기</button><button class="chip" data-orig aria-pressed="${original}">원본 그대로</button><button class="chip" data-edit aria-pressed="${editPages}">사진 순서·종류</button></div></div>
     <label class="row small muted" for="zoom">글자 크기 <input type="range" id="zoom" min="100" max="170" step="10" value="${prefs.zoom}" style="flex:1"> <span>${prefs.zoom}%</span></label></div>`;
@@ -379,12 +404,21 @@ async function view(keepY){
 /* ── 이벤트 ── */
 app.addEventListener('change', e => {
   if (e.target.id === 'file') { addFiles(e.target.files); e.target.value = ''; }
+  if (e.target.id === 'askdate' && e.target.value) { pendingDate = e.target.value; const a = $('#ask'); if (a) a.outerHTML = dateAsk(); return; }
+  if (e.target.id === 'setdate' && cur && e.target.value) {
+    const wasAuto = !cur.date || cur.title === titleFor(cur.date) || /매일 문법$/.test(cur.title);
+    cur.date = e.target.value; if (wasAuto) { cur.title = titleFor(cur.date); $('#title').value = cur.title; }
+    putSet(cur); toast(titleFor(cur.date).replace(' 매일 문법', '') + ' 문제로 바꿨어요'); return;
+  }
   if (e.target.id === 'title' && cur) { cur.title = e.target.value.trim() || cur.title; putSet(cur); toast('제목을 저장했어요'); }
   if (e.target.id === 'zoom') { prefs.zoom = +e.target.value; savePrefs(); document.querySelectorAll('.page').forEach(p => p.style.width = prefs.zoom + '%'); e.target.nextElementSibling.textContent = prefs.zoom + '%'; }
 });
 app.addEventListener('input', e => { if (e.target.id === 'zoom') { document.querySelectorAll('.page').forEach(p => p.style.width = e.target.value + '%'); e.target.nextElementSibling.textContent = e.target.value + '%'; } });
 app.addEventListener('click', async e => {
   const b = e.target.closest('button'); if (!b) return; const d = b.dataset;
+  if (d.pick) { pendingDate = d.pick; const a = $('#ask'); if (a) a.outerHTML = dateAsk(); return; }
+  if (d.askok !== undefined) { const f = pendingFiles, iso = pendingDate; pendingFiles = null; if (f && iso) return saveFiles(f, iso); return; }
+  if (d.askno !== undefined) { pendingFiles = null; return home(); }
   if (d.open) { armDel = null; return open(d.open); }
   if (d.del) { if (armDel !== d.del) { armDel = d.del; return home(); } armDel = null; await delSet(d.del); toast('삭제했어요'); return home(); }
   if (d.home !== undefined) { saveScroll(); armDel = null; return home(); }
