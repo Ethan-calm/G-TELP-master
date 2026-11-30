@@ -197,15 +197,24 @@ async function localPut(s){ mem.set(s.id, s); try { await tx('readwrite', st => 
 async function localDel(id){ mem.delete(id); try { await tx('readwrite', st => st && st.delete(id)); } catch (e) {} }
 
 let cloud = null, cloudState = 'wait';   // wait | on | off
+/* 연결 점검 기록: 홈의 "연결 상태"에서 보인다 */
+const diag = { claude:'확인 중', db:'확인 중', user:'확인 중', assets:'확인 중', list:'-', images:[], errors:[] };
+const note = (k, v) => { diag[k] = v; };
+const oops = (where, e) => { diag.errors.push(where + ': ' + ((e && (e.code || e.message)) || String(e))); if (diag.errors.length > 12) diag.errors.shift(); };
+const withTimeout = (pr, ms, what) => Promise.race([pr, new Promise((_, r) => setTimeout(() => r(new Error(what + ' 시간 초과')), ms))]);
+/* 계정 연결은 페이지가 뜬 뒤 늦게 붙을 수 있어 최대 10초 기다린다 (아이폰 앱 등) */
+async function waitClaude(){ for (let i = 0; i < 100; i++) { if (window.claude && typeof window.claude.use === 'function') return window.claude; await new Promise(r => setTimeout(r, 100)); } return null; }
 const cloudReady = (async () => {
   try {
-    if (!window.claude || typeof window.claude.use !== 'function') return null;
-    const [cdb, assets, user] = await Promise.all([window.claude.use('db'), window.claude.use('assets'), window.claude.use('user')]);
-    if (!cdb || !assets || !user) return null;
-    const uid = await user.id(); if (!uid) return null;
+    const cl = await waitClaude(); note('claude', cl ? '있음' : '없음 (claude.ai 밖에서 열림)'); if (!cl) return null;
+    const get = n => withTimeout(cl.use(n), 15000, n).then(x => { note(n, x ? '연결됨' : '사용 불가'); return x; }).catch(e => { note(n, '실패'); oops(n, e); return null; });
+    const [cdb, user, assets] = await Promise.all([get('db'), get('user'), get('assets')]);
+    if (!cdb || !user) return null;   /* 목록은 db+user만 있으면 읽을 수 있다 (사진 저장소는 올리기·지우기에만 필요) */
+    const uid = await withTimeout(user.id(), 10000, 'user.id').catch(e => { oops('user.id', e); return null; });
+    if (!uid) { note('user', '로그인 정보 없음'); return null; }
     cloud = { assets, col: cdb.collection('data/users/' + uid) };
     return cloud;
-  } catch (e) { return null; }
+  } catch (e) { oops('연결', e); return null; }
 })().then(c => { cloudState = c ? 'on' : 'off'; return c; });
 
 const meta = s => ({ title:s.title, date:s.date || '', created:s.created, nq:s.nq || 5, answers:s.answers || {}, key:s.key || {}, studied:s.studied || [], pages:s.pages.map(p => ({ asset:p.asset || null, name:p.name || '', kind:p.kind })) });
@@ -220,7 +229,7 @@ const writing = new Map(), pending = new Set();   /* 같은 문서는 한 번에
 function cloudPut(s){
   const run = async () => {
     const c = await cloudReady; if (!c) return false;
-    for (const p of s.pages) if (!p.asset && p.blob) { const r = await c.assets.upload(await uploadable(p.blob)); p.asset = r.id; }
+    for (const p of s.pages) if (!p.asset && p.blob) { if (!c.assets) throw new Error('사진 저장소 사용 불가'); const r = await c.assets.upload(await uploadable(p.blob)); p.asset = r.id; }
     await c.col.doc(s.id).set(meta(s));
     s.synced = true; await localPut(s); return true;
   };
@@ -233,12 +242,13 @@ function cloudPut(s){
 async function cloudAll(){
   const c = await cloudReady; if (!c) return null;
   try {
-    const snap = await Promise.race([c.col.get(), new Promise((_, r) => setTimeout(() => r(new Error('timeout')), 10000))]);
-    return snap.docs.filter(d => d.exists).map(d => Object.assign({ id:d.id, synced:true }, JSON.parse(JSON.stringify(d.data()))));
-  } catch (e) { console.warn('목록 읽기 실패', e && (e.code || e.message)); return null; }
+    const snap = await withTimeout(c.col.get(), 15000, '목록 읽기');
+    const out = snap.docs.filter(d => d.exists).map(d => Object.assign({ id:d.id, synced:true }, JSON.parse(JSON.stringify(d.data()))));
+    note('list', out.length + '개 읽음'); return out;
+  } catch (e) { note('list', '실패'); oops('목록', e); return null; }
 }
-async function allSets(){
-  const local = await localAll(), remote = await cloudAll(), by = new Map();
+async function allSets(waitCloud = true){
+  const local = await localAll(), remote = (cloudState === 'wait' && !waitCloud) ? null : await cloudAll(), by = new Map(); localCount = local.length;   /* 처음엔 기기 사본으로 먼저 그린다 */
   local.forEach(s => by.set(s.id, mem.get(s.id) || s));   /* 열려 있는 것은 같은 객체를 계속 쓴다 */
   if (remote) remote.forEach(r => {
     const l = by.get(r.id);
@@ -267,7 +277,7 @@ async function delSet(id){
 let assetUrls = null;
 async function assetUrl(id){
   const c = await cloudReady;
-  if (c && (!assetUrls || !assetUrls.has(id))) { try { const r = await c.assets.list(); assetUrls = new Map(r.assets.map(a => [a.id, a.url])); } catch (e) { assetUrls = assetUrls || new Map(); } }
+  if (c && c.assets && (!assetUrls || !assetUrls.has(id))) { try { const r = await withTimeout(c.assets.list(), 10000, '사진 목록'); assetUrls = new Map(r.assets.map(a => [a.id, a.url])); } catch (e) { oops('사진 목록', e); assetUrls = assetUrls || new Map(); } }
   return (assetUrls && assetUrls.get(id)) || '/_blob/' + id;
 }
 const imgFrom = (src, cors) => new Promise((res, rej) => { const im = new Image(); if (cors) im.crossOrigin = 'anonymous'; im.onload = () => res(im); im.onerror = () => rej(new Error('img')); im.src = src; });
@@ -275,15 +285,21 @@ const imgFrom = (src, cors) => new Promise((res, rej) => { const im = new Image(
 async function pageImage(p){
   if (p.blob) return loadImg(p.blob);
   if (!p.asset) throw new Error('사진이 저장돼 있지 않아요');
-  const url = await assetUrl(p.asset);
-  try {
-    const r = await fetch(url, { credentials:'include' }); if (!r.ok) throw new Error('HTTP ' + r.status);
-    p.blob = await r.blob(); if (cur) localPut(cur);   /* 다음엔 기기 사본으로 빠르게 */
-    return loadImg(p.blob);
-  } catch (e) {
-    console.warn('사진 받기 실패, 그림 주소로 다시', e && e.message);
-    try { return await imgFrom(url, true); } catch (e2) { return await imgFrom(url, false); }   /* 마지막 경우엔 원본 그대로만 보일 수 있음 */
+  /* 1) 같은 사이트 /_blob/ 주소  2) 저장소가 알려 준 주소  3) 그림으로 직접 — 차례로 시도 */
+  const tries = ['/_blob/' + p.asset]; const u2 = await assetUrl(p.asset); if (!tries.includes(u2)) tries.push(u2);
+  for (const url of tries) {
+    try {
+      const r = await withTimeout(fetch(url, { credentials:'include' }), 20000, '사진 받기'); if (!r.ok) throw new Error('HTTP ' + r.status);
+      const b = await r.blob(); if (!b.type.startsWith('image/')) throw new Error('사진이 아닌 응답 ' + b.type);
+      p.blob = b; if (cur) localPut(cur);   /* 다음엔 기기 사본으로 빠르게 */
+      diag.images.push('받음 ' + p.asset.slice(0, 6)); return loadImg(p.blob);
+    } catch (e) { oops('사진 ' + p.asset.slice(0, 6) + ' ' + url.slice(0, 12), e); }
   }
+  for (const url of tries) {
+    try { const im = await withTimeout(imgFrom(url, true), 20000, '그림'); diag.images.push('그림 ' + p.asset.slice(0, 6)); return im; } catch (e) {}
+    try { const im = await withTimeout(imgFrom(url, false), 20000, '그림'); diag.images.push('그림(원본만) ' + p.asset.slice(0, 6)); return im; } catch (e) { oops('그림 ' + p.asset.slice(0, 6), e); }
+  }
+  throw new Error('계정 저장소에서 사진을 받지 못했어요');
 }
 const MIGRATE_BEFORE = 1796040000000;   /* 이 버전을 올린 시각 무렵 */
 const WD = '일월화수목금토';
@@ -426,10 +442,19 @@ function streakOf(list){
 }
 const cloudBadge = () => cloudState === 'on' ? `<span class="cloud" style="--c:var(--ok)">계정에 저장됨</span>` : cloudState === 'wait' ? `<span class="cloud">저장소 확인 중</span>` : `<span class="cloud" style="--c:var(--gold)">이 기기에만 저장</span>`;
 
+let diagOpen = false;
+function diagHTML(){
+  const row = (k, v) => `<tr><td class="muted" style="padding:3px 10px 3px 0;white-space:nowrap">${k}</td><td style="padding:3px 0">${esc(v)}</td></tr>`;
+  return `<section class="panel"><h2>연결 상태</h2><p class="small muted">문제가 안 보이면 이 화면을 캡처해서 보내 주세요.</p>
+    <table class="small" style="border-collapse:collapse">${row('계정 연결', diag.claude)}${row('목록 저장소', diag.db)}${row('로그인', diag.user)}${row('사진 저장소', diag.assets)}${row('계정 목록', diag.list)}${row('이 기기 사본', localCount + '개')}${row('사진', diag.images.slice(-6).join(', ') || '-')}</table>
+    ${diag.errors.length ? `<div class="small" style="color:var(--bad)">${diag.errors.slice(-6).map(esc).join('<br>')}</div>` : ''}
+    <button class="btn small" data-reload style="align-self:flex-start">다시 연결</button></section>`;
+}
+let localCount = 0;
 let homeTok = 0;
 async function home(){
   const tok = ++homeTok; cur = null;
-  const list = await allSets(); if (tok !== homeTok || cur) return;   /* 늦게 끝난 옛 요청은 버린다 */
+  const list = await allSets(false); if (tok !== homeTok || cur) return;   /* 늦게 끝난 옛 요청은 버린다 */
   sets = list;
   const st = streakOf(sets);
   let tn = 0, tc = 0; sets.forEach(x => { const g = graded(x); tn += g.n; tc += g.c; });
@@ -438,7 +463,8 @@ async function home(){
   const mon = new Date(); mon.setDate(mon.getDate() - ((mon.getDay() + 6) % 7));
   const week = [0, 1, 2, 3, 4].map(i => { const d = new Date(mon); d.setDate(mon.getDate() + i); const iso = isoOf(d); const x = sets.find(y => y.date === iso); return { d, iso, x }; });
   const today = isoOf(new Date());
-  app.innerHTML = `<header class="brand"><h1>켈리<i>지텔프</i></h1>${cloudBadge()}</header>
+  app.innerHTML = `<header class="brand"><h1>켈리<i>지텔프</i></h1><button class="ghost" data-diag aria-expanded="${diagOpen}" style="padding:4px 0">${cloudBadge()}</button></header>
+    ${diagOpen ? diagHTML() : ''}
     <section class="hero" aria-label="공부 기록">
       <div class="streak">${FLAME}<b class="num">${st.n}</b><span>일 연속</span></div>
       <p class="msg">${msg}</p>
@@ -456,7 +482,7 @@ async function home(){
     ${pendingFiles ? dateAsk() : `<label class="upload" id="drop"><input type="file" id="file" accept="image/*" multiple><span class="plus">+</span>
       <span><b>문제·해설 사진 올리기</b><span>두 장을 함께 고르면 날짜를 물어보고 저장해요</span></span></label>`}
     <section aria-label="저장한 문제"><div class="row between" style="margin-bottom:8px"><span class="label">저장한 문제 ${sets.length}</span></div>
-      <div class="sets">${sets.length ? sets.map(cardHTML).join('') : `<div class="panel empty"><b>아직 저장한 문제가 없어요</b><span class="small">위 버튼으로 오늘 문제를 올려 보세요.</span></div>`}</div></section>
+      <div class="sets">${sets.length ? sets.map(cardHTML).join('') : (cloudState === 'wait' ? `<div class="panel empty"><b>계정에서 불러오는 중…</b><span class="small">잠시만 기다려 주세요.</span></div>` : `<div class="panel empty"><b>${cloudState === 'on' ? '아직 저장한 문제가 없어요' : '저장한 문제를 찾지 못했어요'}</b><span class="small">${cloudState === 'on' ? '위 버튼으로 오늘 문제를 올려 보세요.' : '계정에 연결되지 않았어요. 위 "연결 상태"를 눌러 확인해 주세요.'}</span></div>`)}</div></section>
     <p class="note">${cloudState === 'on' ? '사진은 내 계정의 이 앱 저장소에 보관돼요. 원본 자료의 공유 금지 안내를 지켜 링크를 다른 사람과 공유하지 마세요.' : '지금은 이 브라우저에만 저장돼요. 원본 자료의 공유 금지 안내를 지켜 개인 공부에만 써 주세요.'}<br>개인 공부용 보기 도구예요. 내용은 한 글자도 바꾸지 않아요.</p>`;
 }
 function cardHTML(x){
@@ -623,6 +649,8 @@ app.addEventListener('click', async e => {
       putSet(cur); calFor = null; calMonth = null; toast(titleFor(cur.date).replace(' 매일 문법', '') + ' 문제로 바꿨어요'); return view(true);
     }
   }
+  if (d.diag !== undefined) { diagOpen = !diagOpen; return home(); }
+  if (d.reload !== undefined) { location.reload(); return; }
   if (d.gear !== undefined) { gearOpen = !gearOpen; if (!gearOpen) calFor = null; return view(true); }
   if (d.setcal !== undefined) { calFor = calFor === 'set' ? null : 'set'; calMonth = null; return view(true); }
   if (d.askok !== undefined) { const f = pendingFiles, iso = pendingDate; pendingFiles = null; if (f && iso) return saveFiles(f, iso); return; }
