@@ -310,12 +310,10 @@ async function home(){
 }
 /* 사진을 고르면 먼저 몇 월 며칠 문제인지 묻는다 */
 let pendingFiles = null, pendingDate = '';
-function recentWeekdays(){ const out = []; const d = new Date(); while (out.length < 5) { if (d.getDay() % 6) out.push(isoOf(d)); d.setDate(d.getDate() - 1); } return out; }
 function dateAsk(){
   return `<section class="panel" id="ask" style="border:2px solid var(--accent)"><h2>몇 월 며칠 문제인가요?</h2>
     <p class="muted small">사진 ${pendingFiles.length}장을 이 날짜의 문제로 저장해요.</p>
-    <div class="row">${recentWeekdays().map(iso => { const d = dateOf(iso); return `<button class="chip" data-pick="${iso}" aria-pressed="${pendingDate === iso}">${d.getMonth() + 1}/${d.getDate()} (${WD[d.getDay()]})</button>`; }).join('')}</div>
-    <label class="row small" for="askdate">다른 날짜 <input type="date" id="askdate" value="${pendingDate}" style="font:inherit;padding:5px 8px;border:1px solid var(--line);border-radius:8px;background:var(--sheet);color:var(--ink)"></label>
+    <label class="row small" for="askdate">날짜 <input type="date" id="askdate" value="${pendingDate}" style="font:inherit;padding:5px 8px;border:1px solid var(--line);border-radius:8px;background:var(--sheet);color:var(--ink)"></label>
     <div class="row"><button class="btn primary" data-askok ${pendingDate ? '' : 'disabled'}>${pendingDate ? titleFor(pendingDate).replace(' 매일 문법', '') + ' 문제로 저장' : '날짜를 골라 주세요'}</button><button class="btn small" data-askno>취소</button></div></section>`;
 }
 async function addFiles(files){
@@ -416,7 +414,6 @@ app.addEventListener('change', e => {
 app.addEventListener('input', e => { if (e.target.id === 'zoom') { document.querySelectorAll('.page').forEach(p => p.style.width = e.target.value + '%'); e.target.nextElementSibling.textContent = e.target.value + '%'; } });
 app.addEventListener('click', async e => {
   const b = e.target.closest('button'); if (!b) return; const d = b.dataset;
-  if (d.pick) { pendingDate = d.pick; const a = $('#ask'); if (a) a.outerHTML = dateAsk(); return; }
   if (d.askok !== undefined) { const f = pendingFiles, iso = pendingDate; pendingFiles = null; if (f && iso) return saveFiles(f, iso); return; }
   if (d.askno !== undefined) { pendingFiles = null; return home(); }
   if (d.open) { armDel = null; return open(d.open); }
