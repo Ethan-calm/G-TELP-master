@@ -133,6 +133,7 @@ button.wday{cursor:pointer}
 .page .cut{height:0;border-top:2px dashed #e6cfca;margin:6px 16px}
 .page .tag{font-size:12px;color:#8a817c;background:#fbf3f1;padding:5px 14px;font-family:var(--body)}
 .page .cover{color:#333}
+.page .cover .btn{background:#f2efeb;color:#1c1c1c;border-color:#ddd5cc}
 .zoomwrap{overflow-x:auto;border-radius:14px}
 .cover{display:flex;flex-direction:column;align-items:center;gap:10px;text-align:center;padding:30px 16px}
 .lock{width:54px;height:54px;border-radius:16px;background:var(--accent-soft);display:grid;place-items:center}
@@ -212,12 +213,12 @@ const cloudReady = (async () => {
     if (!cdb || !user) return null;   /* 목록은 db+user만 있으면 읽을 수 있다 (사진 저장소는 올리기·지우기에만 필요) */
     const uid = await withTimeout(user.id(), 10000, 'user.id').catch(e => { oops('user.id', e); return null; });
     if (!uid) { note('user', '로그인 정보 없음'); return null; }
-    cloud = { assets, col: cdb.collection('data/users/' + uid) };
+    cloud = { assets, cdb, uid, col: cdb.collection('data/users/' + uid) };
     return cloud;
   } catch (e) { oops('연결', e); return null; }
 })().then(c => { cloudState = c ? 'on' : 'off'; return c; });
 
-const meta = s => ({ title:s.title, date:s.date || '', created:s.created, nq:s.nq || 5, answers:s.answers || {}, key:s.key || {}, studied:s.studied || [], pages:s.pages.map(p => ({ asset:p.asset || null, name:p.name || '', kind:p.kind })) });
+const meta = s => ({ chunked:!!s.chunked, title:s.title, date:s.date || '', created:s.created, nq:s.nq || 5, answers:s.answers || {}, key:s.key || {}, studied:s.studied || [], pages:s.pages.map(p => ({ asset:p.asset || null, name:p.name || '', kind:p.kind })) });
 const OK_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'];
 async function uploadable(blob){
   if (OK_TYPES.includes(blob.type) && blob.size < 19e6) return blob;
@@ -225,11 +226,43 @@ async function uploadable(blob){
   c.width = img.naturalWidth; c.height = img.naturalHeight; c.getContext('2d').drawImage(img, 0, 0);
   return await new Promise(r => c.toBlob(r, 'image/jpeg', 0.95));
 }
-const writing = new Map(), pending = new Set();   /* 같은 문서는 한 번에 하나씩 쓰기 */
+const writing = new Map(), pending = new Set();
+/* 사진 압축본을 목록 저장소(db)에 조각으로: 아이폰 앱처럼 사진 저장소 주소가 안 열리는 곳에서도 보이게.
+   data/users/<id>/<세트id>/img 아래 {key, n, total, type, b64} 문서들 (한 조각 19만 자, 문서 한도 256KB 안) */
+const CHUNK = 190000;
+const pageKey = p => p.asset || p.name || 'page';
+const imgCol = (c, setId) => c.cdb.collection('data/users/' + c.uid + '/' + setId + '/img');
+const b64of = blob => new Promise((res, rej) => { const f = new FileReader(); f.onload = () => res(String(f.result).split(',')[1]); f.onerror = () => rej(f.error); f.readAsDataURL(blob); });
+async function toJpeg(blob){ const img = await loadImg(blob); const c = document.createElement('canvas'); c.width = img.naturalWidth; c.height = img.naturalHeight;
+  const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0); return await new Promise(r => c.toBlob(r, 'image/jpeg', 0.88)); }
+async function writeChunks(c, s){
+  for (const p of s.pages) {
+    if (!p.blob) return false;
+    const b64 = await b64of(await toJpeg(p.blob)), total = Math.ceil(b64.length / CHUNK), key = pageKey(p);
+    for (let n = 0; n < total; n++) await withTimeout(imgCol(c, s.id).doc(key + '-' + n).set({ key, n, total, type:'image/jpeg', b64: b64.slice(n * CHUNK, (n + 1) * CHUNK) }), 30000, '사진 조각 저장');
+  }
+  return true;
+}
+const chunkCache = new Map();
+function readChunks(setId){
+  if (!chunkCache.has(setId)) chunkCache.set(setId, (async () => {
+    const c = await cloudReady; if (!c) return new Map();
+    const snap = await withTimeout(imgCol(c, setId).get(), 30000, '사진 조각 읽기');
+    const by = new Map(); snap.docs.filter(d => d.exists).forEach(d => { const x = d.data(); if (!by.has(x.key)) by.set(x.key, []); by.get(x.key).push(x); });
+    const out = new Map();
+    by.forEach((parts, key) => { parts.sort((a, b) => a.n - b.n); if (parts.length !== parts[0].total) return;
+      const bin = atob(parts.map(x => x.b64).join('')); const u8 = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+      out.set(key, new Blob([u8], { type: parts[0].type || 'image/jpeg' })); });
+    note('list', diag.list + ' · 사진 조각 ' + out.size + '장'); return out;
+  })().catch(e => { oops('사진 조각', e); chunkCache.delete(setId); return new Map(); }));
+  return chunkCache.get(setId);
+}
+async function delChunks(c, setId){ try { const snap = await imgCol(c, setId).get(); for (const d of snap.docs) await imgCol(c, setId).doc(d.id).delete(); } catch (e) { oops('사진 조각 지우기', e); } }   /* 같은 문서는 한 번에 하나씩 쓰기 */
 function cloudPut(s){
   const run = async () => {
     const c = await cloudReady; if (!c) return false;
     for (const p of s.pages) if (!p.asset && p.blob) { if (!c.assets) throw new Error('사진 저장소 사용 불가'); const r = await c.assets.upload(await uploadable(p.blob)); p.asset = r.id; }
+    if (!s.chunked && s.pages.every(p => p.blob)) { try { s.chunked = await writeChunks(c, s); } catch (e) { oops('사진 조각 저장', e); } }
     await c.col.doc(s.id).set(meta(s));
     s.synced = true; await localPut(s); return true;
   };
@@ -255,7 +288,7 @@ async function allSets(waitCloud = true){
     if (!l) { by.set(r.id, r); mem.set(r.id, r); return; }   /* 다른 기기에서 올린 것, 또는 지워진 기기 저장소 */
     if (pending.has(l.id) || l.synced === false) return;    /* 아직 올리는 중인 내 수정이 우선 */
     l.pages = r.pages.map(rp => { const lp = l.pages.find(x => x.blob && (x.asset === rp.asset || (x.name && x.name === rp.name))); return Object.assign({}, rp, lp ? { blob:lp.blob } : {}); });   /* 같은 사진이면 기기 사본 유지 */
-    Object.assign(l, { title:r.title, date:r.date || l.date || '', created:r.created, nq:r.nq, answers:r.answers, key:r.key || {}, studied:r.studied || [], synced:true }); mem.set(l.id, l);
+    Object.assign(l, { chunked:!!r.chunked || !!l.chunked, title:r.title, date:r.date || l.date || '', created:r.created, nq:r.nq, answers:r.answers, key:r.key || {}, studied:r.studied || [], synced:true }); mem.set(l.id, l);
   });
   const out = [...by.values()];
   /* 날짜를 묻기 전에 올린 문제(날짜 없음)는 11월 27일 문제로 — 사용자 요청 */
@@ -264,14 +297,14 @@ async function allSets(waitCloud = true){
     localPut(s); if (remote) cloudPut(s);
   });
   out.sort((a, b) => (b.date || '').localeCompare(a.date || '') || b.created - a.created);
-  if (remote) out.filter(s => !s.synced && !pending.has(s.id)).forEach(s => cloudPut(s).then(ok => { if (ok && !cur) home(); }));   /* 예전에 기기에만 저장된 것 올리기 */
+  if (remote) out.filter(s => (!s.synced || (!s.chunked && s.pages.length && s.pages.every(p => p.blob))) && !pending.has(s.id)).forEach(s => cloudPut(s).then(ok => { if (ok && !cur) home(); }));   /* 예전에 기기에만 저장된 것 올리기 */
   return out;
 }
 async function putSet(s){ await localPut(s); return cloudPut(s); }
 async function delSet(id){
   const s = (await allSets()).find(x => x.id === id); await localDel(id);
   const c = await cloudReady; if (!c || !s) return;
-  try { await c.col.doc(id).delete(); for (const p of s.pages) if (p.asset) await c.assets.delete(p.asset); } catch (e) {}
+  try { await c.col.doc(id).delete(); await delChunks(c, id); if (c.assets) for (const p of s.pages) if (p.asset) await c.assets.delete(p.asset); } catch (e) { oops('삭제', e); }
 }
 /* 계정 저장소의 사진 주소: 저장소가 알려 주는 주소를 그대로 쓴다 (없으면 /_blob/<id>) */
 let assetUrls = null;
@@ -284,6 +317,10 @@ const imgFrom = (src, cors) => new Promise((res, rej) => { const im = new Image(
 /* 사진 불러오기: 기기 사본 → 계정 저장소(받아서 사본 저장) → 그림 주소로 직접 */
 async function pageImage(p){
   if (p.blob) return loadImg(p.blob);
+  if (cur && cloudState !== 'off') {   /* 목록 저장소의 사진 조각 (아이폰 앱에서도 열림) */
+    const m = await readChunks(cur.id).catch(() => new Map()), b = m.get(pageKey(p));
+    if (b) { p.blob = b; localPut(cur); diag.images.push('조각 ' + pageKey(p).slice(0, 6)); return loadImg(b); }
+  }
   if (!p.asset) throw new Error('사진이 저장돼 있지 않아요');
   /* 1) 같은 사이트 /_blob/ 주소  2) 저장소가 알려 준 주소  3) 그림으로 직접 — 차례로 시도 */
   const tries = ['/_blob/' + p.asset]; const u2 = await assetUrl(p.asset); if (!tries.includes(u2)) tries.push(u2);
@@ -291,7 +328,7 @@ async function pageImage(p){
     try {
       const r = await withTimeout(fetch(url, { credentials:'include' }), 20000, '사진 받기'); if (!r.ok) throw new Error('HTTP ' + r.status);
       const b = await r.blob(); if (!b.type.startsWith('image/')) throw new Error('사진이 아닌 응답 ' + b.type);
-      p.blob = b; if (cur) localPut(cur);   /* 다음엔 기기 사본으로 빠르게 */
+      p.blob = b; if (cur) { localPut(cur); if (!cur.chunked && cur.pages.every(x => x.blob)) cloudPut(cur); }   /* 다음엔 기기 사본으로 빠르게 + 사진 조각도 만들어 둔다 */
       diag.images.push('받음 ' + p.asset.slice(0, 6)); return loadImg(p.blob);
     } catch (e) { oops('사진 ' + p.asset.slice(0, 6) + ' ' + url.slice(0, 12), e); }
   }
