@@ -226,7 +226,7 @@ const cloudReady = (async () => {
   } catch (e) { oops('연결', e); return null; }
 })().then(c => { cloudState = c ? 'on' : 'off'; return c; });
 
-const meta = s => ({ chunked:!!s.chunked, title:s.title, date:s.date || '', created:s.created, nq:s.nq || 5, answers:s.answers || {}, key:s.key || {}, studied:s.studied || [], pages:s.pages.map(p => ({ asset:p.asset || null, name:p.name || '', kind:p.kind })) });
+const meta = s => ({ keyAuto:!!s.keyAuto, chunked:!!s.chunked, title:s.title, date:s.date || '', created:s.created, nq:s.nq || 5, answers:s.answers || {}, key:s.key || {}, studied:s.studied || [], pages:s.pages.map(p => ({ asset:p.asset || null, name:p.name || '', kind:p.kind })) });
 const OK_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'];
 async function uploadable(blob){
   if (OK_TYPES.includes(blob.type) && blob.size < 19e6) return blob;
@@ -296,7 +296,7 @@ async function allSets(waitCloud = true){
     if (!l) { by.set(r.id, r); mem.set(r.id, r); return; }   /* 다른 기기에서 올린 것, 또는 지워진 기기 저장소 */
     if (pending.has(l.id) || l.synced === false) return;    /* 아직 올리는 중인 내 수정이 우선 */
     l.pages = r.pages.map(rp => { const lp = l.pages.find(x => x.blob && (x.asset === rp.asset || (x.name && x.name === rp.name))); return Object.assign({}, rp, lp ? { blob:lp.blob } : {}); });   /* 같은 사진이면 기기 사본 유지 */
-    Object.assign(l, { chunked:!!r.chunked || !!l.chunked, title:r.title, date:r.date || l.date || '', created:r.created, nq:r.nq, answers:r.answers, key:r.key || {}, studied:r.studied || [], synced:true }); mem.set(l.id, l);
+    Object.assign(l, { keyAuto:!!r.keyAuto, chunked:!!r.chunked || !!l.chunked, title:r.title, date:r.date || l.date || '', created:r.created, nq:r.nq, answers:r.answers, key:r.key || {}, studied:r.studied || [], synced:true }); mem.set(l.id, l);
   });
   const out = [...by.values()];
   /* 날짜를 묻기 전에 올린 문제(날짜 없음)는 11월 27일 문제로 — 사용자 요청 */
@@ -647,7 +647,9 @@ async function view(keepY){
     <div class="panel cover" id="cover" ${revealed ? 'hidden' : ''}><span class="lock">${LOCK}</span><h2>해설은 가려 두었어요</h2><p class="muted small">내 답 ${na}/${s.nq}개 표시함 · 다 풀었으면 펼치세요</p>
       <button class="btn primary" data-reveal>해설 펼치기</button></div>
     <div id="apages" ${revealed ? '' : 'hidden'} style="display:flex;flex-direction:column;gap:14px">
-      <section class="panel"><div class="row between"><h2>정답 체크</h2><span class="small muted">해설의 정답을 누르면 채점돼요</span></div><div id="score">${scoreHTML(s)}</div>${omrHTML(s, 'key')}</section>
+      <section class="panel"><div class="row between"><h2>정답 체크</h2><button class="chip" data-autokey>정답 자동 입력</button></div>
+        <p class="small muted" id="autostate">${s.keyAuto ? '해설에서 읽어 자동으로 입력했어요. 해설과 다르면 오른쪽에서 눌러 고치세요.' : '해설 사진에서 정답을 읽어 채워 줘요. 직접 눌러도 돼요.'}</p>
+        <div id="score">${scoreHTML(s)}</div>${omrHTML(s, 'key')}</section>
       ${pagesHTML('a')}</div></div>`;
   app.innerHTML = h;
   for (const p of s.pages.map((p, i) => Object.assign({ i }, p))) {
@@ -682,6 +684,38 @@ app.addEventListener('change', e => {
   if (e.target.id === 'zoom') { prefs.zoom = +e.target.value; savePrefs(); document.querySelectorAll('.page').forEach(p => p.style.width = prefs.zoom + '%'); e.target.nextElementSibling.textContent = prefs.zoom + '%'; }
 });
 app.addEventListener('input', e => { if (e.target.id === 'zoom') { document.querySelectorAll('.page').forEach(p => p.style.width = e.target.value + '%'); e.target.nextElementSibling.textContent = e.target.value + '%'; } });
+/* 정답 자동 입력: 해설 사진을 Claude에게 보여 주고 "N) 정답 : (x)"만 읽어 온다 */
+let autoBusy = false; const autoTried = new Set();
+async function autoKey(manual){
+  const s = cur; if (!s || autoBusy) return;
+  const st = () => $('#autostate'), say = t => { const e = st(); if (e) e.textContent = t; };
+  const aPages = s.pages.filter(p => p.kind === 'a'); if (!aPages.length) return say('해설 사진이 없어요.');
+  autoBusy = true; autoTried.add(s.id);
+  try {
+    const sample = window.claude && await withTimeout(window.claude.use('sample'), 12000, 'Claude 연결').catch(() => null);
+    if (!sample) { say('이 화면에서는 자동 입력을 쓸 수 없어요. 오른쪽에서 직접 눌러 주세요.'); return; }
+    say('해설에서 정답을 읽는 중… (처음 한 번은 허용을 물어봐요)');
+    const imgs = [];
+    for (const p of aPages) { if (!p.blob) await pageImage(p).catch(() => null); if (p.blob) imgs.push(await toJpeg(p.blob)); }
+    if (!imgs.length) { say('해설 사진을 불러오지 못했어요.'); return; }
+    const res = await sample.json(
+      'These images are the answer/explanation pages (해설) of a Korean G-TELP grammar worksheet. Each item starts with a line like "1) 정답 : (b)". ' +
+      'Read every item number and its answer letter exactly as printed. Reply with only a JSON object mapping the item number to the lowercase letter, for example {"1":"b","2":"d","3":"a"}. ' +
+      'Include only items you can read clearly. Do not guess.', { images: imgs, modelTier: 'default' });
+    const got = {}; Object.entries(res && typeof res === 'object' ? res : {}).forEach(([n, v]) => { const m = String(v).toLowerCase().match(/[abcd]/); const k = parseInt(n, 10); if (m && k >= 1 && k <= 30) got[k] = m[0]; });
+    const ns = Object.keys(got).map(Number); if (!ns.length) { say('정답을 읽지 못했어요. 오른쪽에서 직접 눌러 주세요.'); return; }
+    if (cur !== s) return;
+    s.nq = Math.max(s.nq, ...ns); s.key = Object.assign({}, s.key || {}, got); s.keyAuto = true; markStudied(s);
+    putSet(s);
+    const g = graded(s);
+    if (cur === s) { await view(true); toast(`정답 ${ns.length}개를 자동으로 입력했어요` + (g.n ? ` · ${g.c}/${g.n}` : '')); }
+  } catch (e) {
+    const code = e && e.code;
+    say(code === 'not_granted' ? '허용하지 않아서 자동 입력을 못 했어요. 직접 눌러 주세요.' : code === 'rate_limited' ? '잠시 뒤에 다시 눌러 주세요.' : '자동 입력에 실패했어요. "정답 자동 입력"을 다시 누르거나 직접 눌러 주세요.');
+    oops('정답 자동 입력', e);
+  } finally { autoBusy = false; }
+}
+const needAuto = s => s && !Object.keys(s.key || {}).length && s.pages.some(p => p.kind === 'a') && !autoTried.has(s.id);
 function refreshMarks(){   /* 동그라미·O/X·점수만 바꾼다 (화면은 그대로) */
   const s = cur, a = s.answers || {}, k = s.key || {};
   document.querySelectorAll('[data-ans]').forEach(x => { const [n, o] = x.dataset.ans.split('|'); x.setAttribute('aria-pressed', a[n] === o); });
@@ -711,12 +745,13 @@ app.addEventListener('click', async e => {
   if (d.undel !== undefined) { armDel = null; return home(); }
   if (d.del) { if (armDel !== d.del) { armDel = d.del; return home(); } armDel = null; await delSet(d.del); toast('삭제했어요'); return home(); }
   if (d.home !== undefined) { saveScroll(); armDel = null; return home(); }
-  if (d.tab) { if (d.tab !== tab) setTab(d.tab); return; }
+  if (d.tab) { if (d.tab !== tab) setTab(d.tab); if (d.tab === 'a' && !$('#apages').hidden && needAuto(cur)) autoKey(); return; }
   if (d.retry !== undefined) { assetUrls = null; return view(true); }
   if (d.orig !== undefined) { original = !original; return view(true); }
   if (d.head !== undefined) { showHead = !showHead; return view(true); }
   if (d.edit !== undefined) { editPages = !editPages; return view(true); }
-  if (d.reveal !== undefined) { showA[cur.id] = true; $('#cover').hidden = true; $('#apages').hidden = false; return; }
+  if (d.reveal !== undefined) { showA[cur.id] = true; $('#cover').hidden = true; $('#apages').hidden = false; if (needAuto(cur)) autoKey(); return; }
+  if (d.autokey !== undefined) { autoTried.delete(cur.id); return autoKey(true); }
   if (d.kind) { const [i, k] = d.kind.split('|'); cur.pages[+i].kind = k; putSet(cur); return view(true); }
   if (d.up) { const i = +d.up; [cur.pages[i - 1], cur.pages[i]] = [cur.pages[i], cur.pages[i - 1]]; putSet(cur); return view(true); }
   if (d.nq) { cur.nq = Math.max(1, Math.min(30, cur.nq + +d.nq)); putSet(cur); return view(true); }
@@ -728,6 +763,7 @@ app.addEventListener('click', async e => {
     const [n, o] = d.key.split('|'); cur.key = cur.key || {}; if (cur.key[n] === o) delete cur.key[n]; else cur.key[n] = o;
     markStudied(cur); refreshMarks();
     const g = graded(cur), sc = $('#score'); if (sc) sc.innerHTML = scoreHTML(cur, g.n === cur.nq);
+    cur.keyAuto = false;
     if (g.n === cur.nq) toast(g.c === g.n ? `${g.c}/${g.n} 전부 정답!` : `${g.c}/${g.n} · 틀린 번호 ${g.wrong.join(', ')}`);
     putSet(cur);
   }
