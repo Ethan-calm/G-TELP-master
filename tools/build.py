@@ -4,7 +4,9 @@ from pathlib import Path
 root = Path(__file__).resolve().parent.parent
 app = (root / 'src/app.html').read_text(encoding='utf-8')
 data = (root / 'src/data.js').read_text(encoding='utf-8')
-body = app.replace('/*DATA*/', data)
+audio = (root / 'src/vocab_audio.js').read_text(encoding='utf-8')
+pron = (root / 'src/pron.js').read_text(encoding='utf-8')
+body = app.replace('/*DATA*/', data).replace('/*AUDIO*/', audio).replace('/*PRON*/', pron)
 (root / 'dist').mkdir(exist_ok=True)
 (root / 'dist/app.html').write_text(body, encoding='utf-8')
 head = '''<!doctype html>
@@ -21,7 +23,7 @@ head = '''<!doctype html>
 (root / 'index.html').write_text(head + body.replace('<main', '</head>\n<body>\n<main', 1) + '\n</body>\n</html>\n', encoding='utf-8')
 start = data.index('const VOCAB_RAW')
 end = data.index('\n', data.index('const VOCAB = ', start))
-vbody = (root / 'src/vocab.html').read_text(encoding='utf-8').replace('/*VOCAB*/', data[start:end])
+vbody = (root / 'src/vocab.html').read_text(encoding='utf-8').replace('/*VOCAB*/', data[start:end]).replace('/*AUDIO*/', audio).replace('/*PRON*/', pron)
 (root / 'dist/vocab.html').write_text(vbody, encoding='utf-8')
 (root / 'vocab.html').write_text(head.replace('manifest.webmanifest', 'vocab.webmanifest') + vbody.replace('<main', '</head>\n<body>\n<main', 1) + '\n</body>\n</html>\n', encoding='utf-8')
 print('built', len(body), 'bytes')

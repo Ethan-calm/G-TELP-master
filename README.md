@@ -49,3 +49,9 @@ python3 tools/build.py  → index.html (바로 열기·GitHub Pages) + dist/app.
 - 한 번 올린 사진은 claude.ai 계정의 이 앱 전용 비공개 저장소(assets)에, 목록·제목·내 답은 나만 읽는 `data/users/<id>/`(db)에 보관 → 아이폰처럼 브라우저 저장소를 지우는 기기나 다른 기기에서도 그대로. 기기(IndexedDB)에는 빠르게 열기 위한 사본
 - 사진 압축본(JPEG)을 목록 저장소에도 조각으로 보관 → 아이폰 Claude 앱처럼 사진 저장소 주소가 안 열리는 곳에서도 보임 (약 0.7MB/일, 저장소 한도 100MB)
 - claude.ai 밖에서 열면 기기에만 저장. 이 Git 저장소에는 자료를 넣지 않음
+
+## 단어 발음
+두 앱의 영어 단어 발음은 기기 음성 대신 미리 녹음한 MP3(`src/vocab_audio.js`, 약 1.5MB, 앱 안에 포함)를 씁니다.
+- 음성: [Piper TTS](https://github.com/rhasspy/piper) "Ryan (high)" — 데이터 RyanSpeech, **CC BY-NC-SA 4.0** (비상업·개인 학습용)
+- 다시 만들기: `pip install piper-tts` 후 `python tools/make_audio.py <en-us-ryan-high.onnx>` → `python3 tools/build.py`
+- 녹음이 없는 문장(청취)과 한국어 뜻은 기기 음성을 쓰되, 아이폰의 장난용 음성(Albert, Bubbles 등)은 빼고 자연스러운 음성을 고릅니다.

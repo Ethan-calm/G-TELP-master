@@ -97,6 +97,9 @@ table{border-collapse:collapse;width:100%;font-size:13.5px}
 td,th{border-bottom:1px solid var(--line);padding:5px 4px;text-align:left;vertical-align:top}
 th{font-size:12px;color:var(--muted);font-weight:500}
 .scroll{overflow-x:auto}
+.pron{all:unset;cursor:pointer;display:inline-flex;align-items:center;gap:5px}
+.pron span{font-size:12px;color:var(--omr)}
+.pron:focus-visible{outline:2px solid var(--omr);outline-offset:2px}
 .vt td.m{cursor:pointer;min-width:7.5em}
 .vt td:last-child{min-width:7em}
 .vt .hidden-m{color:transparent;background:var(--omr-soft);border-radius:4px;user-select:none}
@@ -137,6 +140,8 @@ nav.tabs a[aria-current="page"]{color:var(--omr)}
 
 <script>
 /*DATA*/
+/*AUDIO*/
+/*PRON*/
 </script>
 <script>
 (function(){
@@ -422,7 +427,7 @@ function viewVocab(){
       <button class="chip" data-vf aria-pressed="${vFilter === 'unknown'}">모르는 것만</button>
       <button class="chip" data-vhide aria-pressed="${S.hideM}">뜻 가리기</button>
       <button class="btn small primary" data-syn>동의어 퀴즈 30</button></div>
-    <p class="muted">뜻 가리기를 켜고 단어만 보며 떠올린 뒤, 뜻 칸을 누르면 보여요. 외운 단어는 동그라미를 칠하세요.</p>`;
+    <p class="muted">뜻 가리기를 켜고 단어만 보며 떠올린 뒤, 뜻 칸을 누르면 보여요. 외운 단어는 동그라미를 칠하세요. 단어를 누르면 발음이 나와요 (Piper TTS "Ryan" 음성 · RyanSpeech, CC BY-NC-SA 4.0).</p>`;
   if (syn) {
     const sc = sheetScore(syn);
     h += `<section class="sheet"><div class="row between"><h2>동의어 퀴즈</h2><span class="num">${sc.c}/${sc.n} · 30문제 <button class="btn small" data-synclose>닫기</button></span></div>
@@ -433,7 +438,7 @@ function viewVocab(){
   const half = Math.ceil(list.length / 2);
   const table = arr => `<div class="scroll"><table class="vt"><tr><th></th><th>#</th><th>단어</th><th>품사</th><th>뜻</th><th>동의어</th></tr>
     ${arr.map(v => `<tr class="${S.known[v.w] ? 'known' : ''}"><td><button class="check" data-known="${esc(v.w)}" aria-pressed="${!!S.known[v.w]}" aria-label="${esc(v.w)} 외움"></button></td>
-      <td class="num muted">${v.i + 1}</td><td class="num"><b>${esc(v.w)}</b></td><td class="label">${[...new Set(v.p)].map(k => POS[k]).join('·')}</td>
+      <td class="num muted">${v.i + 1}</td><td class="num"><button class="pron" data-pron="${esc(v.w)}" aria-label="${esc(v.w)} 발음 듣기"><b>${esc(v.w)}</b><span aria-hidden="true">♪</span></button></td><td class="label">${[...new Set(v.p)].map(k => POS[k]).join('·')}</td>
       <td class="m" data-reveal><span class="${S.hideM ? 'hidden-m' : ''}">${esc(v.m)}</span></td><td class="muted"><span class="${S.hideM ? 'hidden-m' : ''}">${esc(v.s)}</span></td></tr>`).join('')}</table></div>`;
   h += `<div class="grid wide"><section class="sheet">${table(list.slice(0, half))}</section>${list.length > half ? `<section class="sheet">${table(list.slice(half))}</section>` : ''}</div>`;
   return h;
@@ -443,10 +448,11 @@ function viewVocab(){
 let lId = 'l1', rate = 0.9, showQ = false;
 const synth = window.speechSynthesis;
 function voices(){
-  const all = synth ? synth.getVoices().filter(v => /^en[-_]/i.test(v.lang)) : [];
+  const NOV = /albert|bad news|bahh|bells|boing|bubbles|cellos|good news|jester|organ|superstar|trinoids|whisper|wobble|zarvox|deranged|hysterical|junior|ralph|fred|kathy|grandma|grandpa|rocko|shelley|flo|eddy|reed|sandy/i;   /* 장난용 음성 제외 */
+  const all = synth ? synth.getVoices().filter(v => /^en[-_]/i.test(v.lang) && !NOV.test(v.name)) : [];
   const us = all.filter(v => /US/i.test(v.lang)); const pool = us.length ? us : all;
-  const f = pool.find(v => /female|samantha|zira|aria|jenny|google us english/i.test(v.name)) || pool[0];
-  const m = pool.find(v => v !== f && /male|alex|david|guy|daniel|fred/i.test(v.name)) || pool.find(v => v !== f) || f;
+  const f = Pron.bestVoice('en') || pool[0];
+  const m = pool.find(v => v !== f && /premium|enhanced|natural|evan|tom|aaron|alex|guy|david|google uk english male/i.test(v.name)) || pool.find(v => v !== f) || f;
   return [f, m];
 }
 function play(id){
@@ -576,6 +582,7 @@ setInterval(() => { const c = document.getElementById('clock'), sh = sheets.g; i
 
 app.addEventListener('click', e => {
   const b = e.target.closest('button, td[data-reveal]'); if (!b) return;
+  if (b.dataset.pron) { Pron.unlock(); Pron.play(b.dataset.pron).then(ok => { if (!ok && synth) { synth.cancel(); const u = new SpeechSynthesisUtterance(b.dataset.pron); u.lang = 'en-US'; const v = Pron.bestVoice('en'); if (v) u.voice = v; synth.speak(u); } }); return; }
   const d = b.dataset;
   if (d.sh) return onPick(d.sh, +d.i, +d.k);
   if (d.gset) { grammarSheet(d.gset); if (route() !== 'grammar') location.hash = 'grammar'; else { render(); window.scrollTo(0, 0); } return; }
