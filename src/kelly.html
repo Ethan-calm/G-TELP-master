@@ -185,14 +185,22 @@ function toast(m){ const t = $('#toast'); t.textContent = m; t.hidden = false; c
    나만 읽을 수 있는 data/users/<내 id>/ 아래(db)에. 아이폰처럼 브라우저 저장소를 지우는 기기에서도 남는다.
    기기 저장(IndexedDB)은 빠르게 열기 위한 사본이자, 계정 저장을 못 쓸 때의 대신. */
 const mem = new Map(); let dbp = null;
+/* 아이폰에서 기기 저장소(IndexedDB)가 답 없이 멈추는 일이 있어, 4초 안에 안 열리면 건너뛰고 계정에서만 읽는다 */
+let idbDead = false;
 function idb(){
-  if (!dbp) dbp = new Promise((res, rej) => { try { const r = indexedDB.open('kelly-gtelp', 1); r.onupgradeneeded = () => r.result.createObjectStore('sets', { keyPath:'id' }); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); } catch (e) { rej(e); } }).catch(() => null);
+  if (!dbp) dbp = Promise.race([
+    new Promise((res, rej) => { try { const r = indexedDB.open('kelly-gtelp', 1); r.onupgradeneeded = () => r.result.createObjectStore('sets', { keyPath:'id' }); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); r.onblocked = () => rej(new Error('blocked')); } catch (e) { rej(e); } }),
+    new Promise((_, rej) => setTimeout(() => rej(new Error('기기 저장소 응답 없음')), 4000))
+  ]).catch(e => { idbDead = true; console.warn('기기 저장소 건너뜀', e && e.message); return null; });
   return dbp;
 }
+const softTimeout = (pr, ms, fallback) => Promise.race([pr, new Promise(r => setTimeout(() => r(fallback), ms))]);
 async function tx(mode, fn){ const d = await idb(); if (!d) return fn(null); return new Promise((res, rej) => { const t = d.transaction('sets', mode); const st = t.objectStore('sets'); const out = fn(st); t.oncomplete = () => res(out && out.result !== undefined ? out.result : out); t.onerror = () => rej(t.error); }); }
-async function localAll(){ try { const r = await tx('readonly', st => st ? st.getAll() : [...mem.values()]); return r || []; } catch (e) { return [...mem.values()]; } }
-async function localPut(s){ mem.set(s.id, s); try { await tx('readwrite', st => st && st.put(s)); } catch (e) {} }
-async function localDel(id){ mem.delete(id); try { await tx('readwrite', st => st && st.delete(id)); } catch (e) {} }
+async function localAll(){ try { const r = await softTimeout(tx('readonly', st => st ? st.getAll() : [...mem.values()]), 5000, null); if (r === null) idbDead = true; return r || [...mem.values()]; } catch (e) { return [...mem.values()]; } }
+async function localPut(s){ mem.set(s.id, s); if (idbDead) return; try { await softTimeout(tx('readwrite', st => st && st.put(s)), 5000); } catch (e) {} }
+async function localDel(id){ mem.delete(id); if (idbDead) return; try { await softTimeout(tx('readwrite', st => st && st.delete(id)), 5000); } catch (e) {} }
+/* 기기 사본 비우기: 사진·기록은 계정에 있으니 휴대폰 안의 사본만 지운다 */
+function wipeLocal(){ return new Promise(r => { try { const q = indexedDB.deleteDatabase('kelly-gtelp'); q.onsuccess = q.onerror = q.onblocked = () => r(); setTimeout(r, 4000); } catch (e) { r(); } }); }
 
 let cloud = null, cloudState = 'wait';   // wait | on | off
 /* 연결 점검 기록: 홈의 "연결 상태"에서 보인다 */
@@ -482,14 +490,14 @@ function diagHTML(){
   return `<section class="panel"><h2>연결 상태</h2><p class="small muted">문제가 안 보이면 이 화면을 캡처해서 보내 주세요.</p>
     <table class="small" style="border-collapse:collapse">${row('계정 연결', diag.claude)}${row('목록 저장소', diag.db)}${row('로그인', diag.user)}${row('사진 저장소', diag.assets)}${row('계정 목록', diag.list)}${row('이 기기 사본', localCount + '개')}${row('사진', diag.images.slice(-6).join(', ') || '-')}</table>
     ${diag.errors.length ? `<div class="small" style="color:var(--bad)">${diag.errors.slice(-6).map(esc).join('<br>')}</div>` : ''}
-    <button class="btn small" data-reload style="align-self:flex-start">다시 연결</button></section>`;
+    <div class="row"><button class="btn small" data-reload>다시 연결</button><button class="btn small" data-wipe>휴대폰 사본 비우기</button></div>${idbDead ? '<p class="small muted">휴대폰 저장소가 응답하지 않아 계정에서만 불러오고 있어요.</p>' : ''}</section>`;
 }
 let localCount = 0;
 let homeTok = 0;
 async function home(){
   const tok = ++homeTok; cur = null;
   const list = await allSets(false); if (tok !== homeTok || cur) return;   /* 늦게 끝난 옛 요청은 버린다 */
-  sets = list;
+  sets = list; booted = booted || cloudState !== 'wait' || list.length > 0;
   const st = streakOf(sets);
   let tn = 0, tc = 0; sets.forEach(x => { const g = graded(x); tn += g.n; tc += g.c; });
   const msg = st.today ? '오늘 공부 완료! 내일도 이어 가요' : st.n ? `오늘 풀면 ${st.n + 1}일째 연속` : '오늘 문제부터 시작해 볼까요?';
@@ -726,6 +734,7 @@ app.addEventListener('click', async e => {
   }
   if (d.diag !== undefined) { diagOpen = !diagOpen; return home(); }
   if (d.reload !== undefined) { location.reload(); return; }
+  if (d.wipe !== undefined) { b.disabled = true; b.textContent = '비우는 중…'; await wipeLocal(); location.reload(); return; }
   if (d.gear !== undefined) { gearOpen = !gearOpen; if (!gearOpen) calFor = null; return view(true); }
   if (d.setcal !== undefined) { calFor = calFor === 'set' ? null : 'set'; calMonth = null; return view(true); }
   if (d.askok !== undefined) { const f = pendingFiles, iso = pendingDate; pendingFiles = null; if (f && iso) return saveFiles(f, iso); return; }
@@ -761,7 +770,21 @@ app.addEventListener('dragover', e => { const dz = e.target.closest('#drop'); if
 app.addEventListener('dragleave', e => { const dz = e.target.closest('#drop'); if (dz) dz.classList.remove('over'); });
 app.addEventListener('drop', e => { const dz = e.target.closest('#drop'); if (dz) { e.preventDefault(); dz.classList.remove('over'); addFiles(e.dataTransfer.files); } });
 document.addEventListener('paste', e => { if (cur) return; const fs = [...(e.clipboardData || {}).files || []]; if (fs.length) addFiles(fs); });
-home();
-cloudReady.then(() => { if (!cur) home(); });
+/* 시작: 화면부터 띄우고, 어떤 오류가 나도 빈 화면 대신 이유와 복구 버튼을 보여 준다 */
+app.innerHTML = `<header class="brand"><h1>켈리<i>지텔프</i></h1></header><div class="panel empty"><b>불러오는 중…</b><span class="small">잠시만 기다려 주세요.</span></div>`;
+let booted = false;   /* 화면이 한 번 제대로 뜬 뒤의 오류는 기록만 한다 */
+function crash(e){
+  oops('화면', e);
+  if (booted || app.querySelector('#crash')) return;
+  app.insertAdjacentHTML('afterbegin', `<section class="panel" id="crash" style="border:2px solid var(--bad)"><h2>앱을 여는 중에 문제가 생겼어요</h2>
+    <p class="small muted">${esc((e && (e.message || e.code)) || String(e))}</p>
+    <div class="row"><button class="btn primary" data-reload>다시 열기</button><button class="btn" data-wipe>휴대폰 사본 비우고 다시 열기</button></div>
+    <p class="small muted">사진과 기록은 계정에 있어서, 휴대폰 사본을 비워도 지워지지 않아요.</p></section>`);
+}
+window.addEventListener('error', e => crash(e.error || e.message));
+window.addEventListener('unhandledrejection', e => crash(e.reason));
+home().catch(crash);
+cloudReady.then(() => { if (!cur) home().catch(crash); });
+setTimeout(() => { if (!sets.length && cloudState === 'wait') crash(new Error('계정 연결이 20초 넘게 안 돼요')); }, 20000);
 })();
 </script>
