@@ -387,7 +387,20 @@ function analyze(img){
   const colB = new Float32Array(w); for (let x = 0; x < w; x++) { let n = 0; for (let y = py0; y <= py1; y++) if (L[y * w + x] > 170) n++; colB[x] = n / (py1 - py0 + 1); }
   let [px0, px1] = longest(join(runs(colB, v => v > 0.5), Math.round(w * 0.02))); if (px1 < px0) { px0 = 0; px1 = w - 1; }
   const pw = px1 - px0 + 1, ph = py1 - py0 + 1;
-  const ink = (x, y) => L[y * w + x] < 140;
+  /* 화면 위에 떠 있는 것(옆 탭 손잡이, 텍스트 인식 버튼 등) 빼기: 글자는 작은 조각, 떠 있는 버튼은 가로·세로 모두 큰 덩어리.
+     진한 픽셀을 이어진 덩어리로 묶어, 폭이 종이의 5%·높이가 3%를 둘 다 넘는 덩어리는 글자에서 뺀다 (밑줄 빈칸처럼 가늘고 긴 것은 그대로) */
+  const INK = new Uint8Array(w * h), blobs = [];
+  for (let y = py0; y <= py1; y++) for (let x = px0; x <= px1; x++) if (L[y * w + x] < 140) INK[y * w + x] = 1;
+  { const stack = new Int32Array(w * h); const seen = new Uint8Array(w * h);
+    for (let y = py0; y <= py1; y++) for (let x = px0; x <= px1; x++) {
+      const i0 = y * w + x; if (!INK[i0] || seen[i0]) continue;
+      let top = 0, minx = x, maxx = x, miny = y, maxy = y; const pix = []; stack[top++] = i0; seen[i0] = 1;
+      while (top) { const i = stack[--top], cx = i % w, cy = (i - cx) / w; pix.push(i);
+        if (cx < minx) minx = cx; if (cx > maxx) maxx = cx; if (cy < miny) miny = cy; if (cy > maxy) maxy = cy;
+        for (const j of [i - 1, i + 1, i - w, i + w]) { const jx = j % w, jy = (j - jx) / w; if (jx < px0 || jx > px1 || jy < py0 || jy > py1) continue; if (INK[j] && !seen[j]) { seen[j] = 1; stack[top++] = j; } } }
+      if (maxx - minx + 1 > pw * 0.05 && maxy - miny + 1 > ph * 0.03) { for (const i of pix) INK[i] = 0; blobs.push([minx - 2, miny - 2, maxx + 2, maxy + 2]); }
+    } }
+  const ink = (x, y) => INK[y * w + x] === 1;
   const rowInk = (xa, xb, ya, yb) => { const r = new Uint16Array(yb - ya + 1); for (let y = ya; y <= yb; y++) { let n = 0; for (let x = xa; x <= xb; x++) if (ink(x, y)) n++; r[y - ya] = n; } return r; };
   const linesIn = (xa, xb, ya, yb) => { const r = rowInk(xa, xb, ya, yb); const ls = runs(r, v => v > 0); const m = []; ls.forEach(l => { const a = [l[0] + ya, l[1] + ya]; if (m.length && a[0] - m[m.length - 1][1] <= 2) m[m.length - 1][1] = a[1]; else m.push(a); }); return m; };
   const inkX = (xa, xb, ya, yb) => { let lo = xb, hi = xa; for (let y = ya; y <= yb; y++) for (let x = xa; x <= xb; x++) if (ink(x, y)) { if (x < lo) lo = x; if (x > hi) hi = x; } return hi >= lo ? [lo, hi] : null; };
@@ -414,8 +427,7 @@ function analyze(img){
   // 3) 조각 만들기
   const pieces = [];
   /* 폰 화면의 떠 있는 회색 버튼(텍스트 인식 등): 맨 끝 조각이 오른쪽 구석에만 있고 진한 글자 픽셀이 하나도 없으면 빼기 */
-  const isOverlay = (xa, xb, sg) => { const ex = inkX(xa, xb, sg[0], sg[1]); if (!ex || ex[0] < px0 + pw * 0.75) return false;
-    for (let y = sg[0]; y <= sg[1]; y++) for (let x = ex[0]; x <= ex[1]; x++) if (L[y * w + x] < 80) return false; return true; };
+  const isOverlay = (xa, xb, sg) => { const ex = inkX(xa, xb, sg[0], sg[1]); return !!ex && ex[0] >= px0 + pw * 0.75 && sg[0] > py0 + ph * 0.8; };   /* 오른쪽 아래 구석에만 있는 마지막 조각 = 떠 있는 버튼 */
   const push = (xa, xb, segs, label, head) => { if (!segs.length) return; const ex = inkX(xa, xb, segs[0][0], segs[segs.length - 1][1]); if (ex) pieces.push({ x0:ex[0], x1:ex[1], segs, label, head }); };
   const piece = (xa, xb, ya, yb, label, o) => {
     o = o || {};
@@ -440,7 +452,7 @@ function analyze(img){
     const split = cx0 + Math.round((plateau[0] + plateau[1]) / 2);
     piece(px0, split, ya, yb, '왼쪽 단', { peel: !seenTwo }); piece(split + 1, px1, ya, yb, '오른쪽 단'); seenTwo = true;
   });
-  return { s, pieces, paper:[px0, py0, px1, py1] };
+  return { s, pieces, blobs, paper:[px0, py0, px1, py1] };
 }
 function render(img, res){
   const k = 1 / res.s, out = [];
@@ -456,6 +468,9 @@ function render(img, res){
       if (i) y += Math.min(sg[0] - p.segs[i - 1][1] - 1, cap);
       const top = sg[0] - 2, hh = sg[1] - sg[0] + 5;   // 위아래 2px 여유 (글자 끝이 잘리지 않게)
       g.drawImage(img, (p.x0 - 2) * k, top * k, (W - pad * 2 + 4) * k, hh * k, (pad - 2) * k, (y - 2) * k, (W - pad * 2 + 4) * k, hh * k);
+      g.fillStyle = '#fff';   /* 떠 있는 버튼이 걸친 자리는 흰색으로 덮는다 (글자는 건드리지 않음) */
+      (res.blobs || []).forEach(([bx0, by0, bx1, by1]) => { const x0 = Math.max(bx0, p.x0 - 2), x1 = Math.min(bx1, p.x1 + 2), y0 = Math.max(by0, top), y1 = Math.min(by1, top + hh);
+        if (x1 > x0 && y1 > y0) g.fillRect((pad - 2 + x0 - (p.x0 - 2)) * k, (y - 2 + y0 - top) * k, (x1 - x0) * k, (y1 - y0) * k); });
       y += sg[1] - sg[0] + 1;
     });
     c.setAttribute('role', 'img'); c.setAttribute('aria-label', '문제지 ' + (p.label || '전체 폭') + ' 부분');
